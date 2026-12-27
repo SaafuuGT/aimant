@@ -1,0 +1,253 @@
+'use strict';
+const { app, globalShortcut, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, nativeImage } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const { Service } = require('./service');
+const foreground = require('./foreground');
+const FACTORY = require('./factory');
+const { fromViewLight } = require('./royuan');
+
+const DEMO = process.argv.includes('--demo');
+const HIDDEN = process.argv.includes('--hidden');
+if (DEMO) app.setPath('userData', path.join(app.getPath('appData'), 'Aimant-demo'));
+
+let win = null;
+let tray = null;
+let quitting = false;
+let calibrating = false;
+let service;
+let settings;
+const auto = new foreground.AutoProfile();
+
+const DEFAULTS = {
+  v: 2, lang: null, legends: 'azerty', tray: true, minToTray: false, autostart: true, trayHintSeen: false,
+  enabled: [true, true, true, true], swap: null, swapOrig: [], neverSleep: false,
+  autoSwitch: true, names: ['', '', '', ''], rules: [],
+};
+const settingsFile = () => path.join(app.getPath('userData'), 'reglages.json');
+
+function applyAutostart() {
+  if (app.isPackaged && !DEMO) app.setLoginItemSettings({ openAtLogin: settings.autostart, args: ['--hidden'] });
+}
+
+function loadSettings() {
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch { /* premier lancement */ }
+  const firstRun = saved.v !== DEFAULTS.v;
+  if (firstRun) { delete saved.autostart; delete saved.v; }
+  settings = { ...DEFAULTS, ...saved };
+  // Une seule fois : si tu le désactives ensuite (ici ou dans Windows), ça reste désactivé.
+  if (firstRun) { applyAutostart(); fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); }
+  if (!settings.lang) settings.lang = app.getLocale().startsWith('fr') ? 'fr' : 'en';
+}
+
+function saveSettings(patch) {
+  Object.assign(settings, patch);
+  fs.mkdirSync(app.getPath('userData'), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
+  send('settings', settings);
+  if ('autostart' in patch) applyAutostart();
+  buildTray();
+}
+
+const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
+const asset = (f) => path.join(__dirname, '..', 'assets', f);
+
+function openWindow() {
+  if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); return; }
+  win = new BrowserWindow({
+    width: 1300, height: 860, minWidth: 1040, minHeight: 700, show: false,
+    backgroundColor: '#1b2029', title: 'Aimant', icon: asset('icon.png'),
+    frame: false,
+    webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
+  });
+  win.removeMenu();
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.once('ready-to-show', () => win.show());
+  for (const e of ['maximize', 'unmaximize']) win.on(e, () => send('max', win.isMaximized()));
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.on('close', () => { if (!quitting && settings.tray) hintTray(); });
+  win.on('closed', () => { win = null; service.setLive(false);
+    if (calibrating) ACTIONS.calibrate(false).catch(() => {});
+    if (!settings.tray) app.quit(); });
+}
+
+function hintTray() {
+  if (settings.trayHintSeen || process.platform !== 'win32') return;
+  tray?.displayBalloon({ title: 'Aimant', content: T('hint'), iconType: 'info' });
+  saveSettings({ trayHintSeen: true });
+}
+
+const TEXT = {
+  fr: { open: 'Ouvrir Aimant', quit: 'Quitter', profile: 'Profil', hint: "Aimant reste ici pour changer de profil quand tu lances un jeu. Clic droit pour quitter." },
+  en: { open: 'Open Aimant', quit: 'Quit', profile: 'Profile', hint: 'Aimant stays here to switch profiles when you start a game. Right-click to quit.' },
+};
+const T = (k) => TEXT[settings.lang === 'fr' ? 'fr' : 'en'][k];
+
+function buildTray() {
+  if (!settings.tray) { tray?.destroy(); tray = null; return; }
+  if (!tray) {
+    tray = new Tray(nativeImage.createFromPath(asset('tray.png')));
+    tray.on('click', openWindow);
+  }
+  const active = service?.state?.profile;
+  tray.setToolTip(active === undefined ? 'Aimant' : `Aimant : ${settings.names[active] || `${T('profile')} ${active + 1}`}`);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: T('open'), click: openWindow },
+    { type: 'separator' },
+    ...[0, 1, 2, 3].filter((n) => settings.enabled[n] || n === active).map((n) => ({
+      label: settings.names[n] || `${T('profile')} ${n + 1}`, type: 'radio', checked: n === active, enabled: active !== undefined,
+      click: () => service.profile(n).catch(() => {}),
+    })),
+    { type: 'separator' },
+    { label: T('quit'), click: () => { quitting = true; app.quit(); } },
+  ]));
+}
+
+/** Touche de changement : le clavier envoie F24, Windows nous prévient. */
+let lastSwap = 0;
+function listenSwap() {
+  globalShortcut.unregisterAll();
+  if (!settings.swap) return true;
+  return globalShortcut.register('F24', () => {
+    const held = Date.now() - lastSwap < 200; // touche maintenue : Windows répète
+    lastSwap = Date.now();
+    if (!held) service.next()?.catch(() => {});
+  });
+}
+
+async function applyPrefs() {
+  try { await service.applyPrefs(); } catch (e) { if (e.code !== 'nokb') throw e; } // sera fait au branchement
+}
+
+let lastExe = null;
+function watchForeground() {
+  setInterval(() => {
+    if (!settings.autoSwitch || !settings.rules.length || !service.state) return;
+    let now;
+    try { now = foreground.current(); } catch { return; }
+    // Un même programme doit rester devant deux lectures de suite (Alt+Tab rapide).
+    const id = now?.self ? 'self' : now?.exe;
+    if (id !== lastExe) { lastExe = id; return; }
+    const target = auto.decide(now, settings.rules.filter((r) => settings.enabled[r.profile]), service.state.profile);
+    if (target !== null && settings.enabled[target]) service.profile(target).catch(() => {});
+  }, 250);
+}
+
+// ---- demandes de la fenêtre ----------------------------------------------
+
+const int = (v, max) => { if (!Number.isInteger(v) || v < 0 || v > max) throw new Error('valeur invalide'); return v; };
+const change = (fn) => service.change(fn);
+/** La touche de changement ne se modifie que depuis la page Profils. */
+const notSwap = (code, layer) => {
+  if (settings.swap && settings.swap.code === code && settings.swap.layer === layer) throw Object.assign(new Error('swapkey'), { code: 'swapkey' });
+};
+const ACTIONS = {
+  travel: ({ codes, patch }) => change((k, s) => k.setTravel(s, codes, patch)),
+  global: (patch) => change((k, s) => k.setGlobal(s, patch)),
+  light: (patch) => change((k, s) => k.setLight(s, s.family === 'royuan' ? fromViewLight(patch) : patch)),
+  paint: (colors) => change((k, s) => k.paint(s, colors)),
+  bind: ({ code, layer, value }) => change((k, s) => {
+    if (code === 1 && layer === 0) throw Object.assign(new Error('fnkey'), { code: 'fnkey' });
+    notSwap(code, layer);
+    return k.writeValues(s, [[code, int(layer, 3), int(value, 0xffff)]]);
+  }),
+  unbind: ({ code, layer }) => change((k, s) => {
+    notSwap(code, layer);
+    int(layer, 3);
+    let value;
+    if (k.factoryValue) {
+      // Couche Fn : on remet ce que la première sauvegarde avait lu sur ce clavier.
+      value = k.factoryValue(code, layer) ?? service.firstValue(code, layer) ?? 1;
+    } else {
+      const f = FACTORY.find(([c, l]) => c === code && l === layer);
+      value = f ? f[2] : layer ? 1 : code === 1 ? 0xf001 : code;
+    }
+    return k.writeValues(s, [[code, layer, value]]);
+  }),
+  adv: ({ code, adv }) => change((k, s) => { notSwap(code, 0); if (adv.type === 'socd') notSwap(adv.keys[1], 0); return k.setAdv(s, code, adv); }),
+  clearAdv: (code) => change((k, s) => k.clearAdv(s, code)),
+  profile: (n) => service.profile(int(n, 3)),
+  os: (os) => change((k, s) => k.setOs(s, os)),
+  rate: (i) => service.reboot((k) => k.setRate(int(i, 6))),
+  factory: () => { saveSettings({ swapOrig: [] }); return service.reboot((k) => k.factoryReset()); },
+  async swap(swap) {
+    if (swap && (!Number.isInteger(swap.code) || swap.code === 1 || ![0, 1].includes(swap.layer))) throw Object.assign(new Error('fnkey'), { code: 'fnkey' });
+    if (swap?.layer === 0 && service.state && service.view().keys.find((k) => k.code === swap.code)?.adv) throw Object.assign(new Error('advkey'), { code: 'advkey' });
+    saveSettings({ swap: swap ? { code: swap.code, layer: swap.layer } : null });
+    if (!listenSwap()) { saveSettings({ swap: null }); throw Object.assign(new Error('hotkey'), { code: 'hotkey' }); }
+    await applyPrefs();
+  },
+  async neverSleep(on) { saveSettings({ neverSleep: !!on }); await applyPrefs(); },
+  async enable({ n, on }) {
+    const enabled = settings.enabled.map((x, i) => (i === int(n, 3) ? !!on : x));
+    if (!enabled.some(Boolean)) throw Object.assign(new Error('lastprofile'), { code: 'lastprofile' });
+    saveSettings({ enabled });
+    if (!on && service.state?.profile === n) await service.next();
+    if (on) await applyPrefs();
+  },
+  minimize: () => { if (settings.minToTray && settings.tray) { win.hide(); hintTray(); } else win.minimize(); },
+  maximize: () => (win.isMaximized() ? win.unmaximize() : win.maximize()),
+  close: () => win.close(),
+  calibrate: (on) => { calibrating = !!on; return change((k) => k.calibrate(calibrating)); },
+  live: (on) => service.setLive(!!on),
+  original: () => service.importFrom(service.originalPath(service.state.profile)),
+  async export() {
+    const r = await dialog.showSaveDialog(win, { defaultPath: `${service.state.model || 'C61'}-profil-${service.state.profile + 1}.json`, filters: [{ name: 'Aimant', extensions: ['json'] }] });
+    if (r.canceled) return false;
+    service.exportTo(r.filePath);
+    return true;
+  },
+  async import() {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Aimant', extensions: ['json'] }] });
+    if (r.canceled) return false;
+    await service.importFrom(r.filePaths[0]);
+    return true;
+  },
+  async browseExe() {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Programme', extensions: ['exe'] }] });
+    return r.canceled ? null : path.win32.basename(r.filePaths[0]).toLowerCase();
+  },
+  openApps: () => foreground.openApps(),
+  diagnostic: () => service.diagnostic(),
+  windowsLanguage: () => shell.openExternal('ms-settings:regionlanguage'),
+  settings: (patch) => saveSettings(Object.fromEntries(Object.entries(patch).filter(([k]) => k in DEFAULTS))),
+  hello: () => ({ settings, status: service.status, state: service.state && { ...service.view(), loading: service.stale }, demo: DEMO, version: app.getVersion() }),
+};
+
+ipcMain.handle('do', async (e, name, arg) => {
+  if (e.sender !== win?.webContents || !Object.hasOwn(ACTIONS, name)) return { error: 'refusé' };
+  try {
+    return { ok: await ACTIONS[name](arg) };
+  } catch (err) {
+    return { error: err.message, code: err.code };
+  }
+});
+
+if (!DEMO && !app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.setAppUserModelId('fr.aimant.app');
+  app.on('second-instance', openWindow);
+  app.on('window-all-closed', () => {});
+  app.on('before-quit', () => { quitting = true; });
+  app.whenReady().then(() => {
+    loadSettings();
+    let hid = null;
+    let hidError = null;
+    try { hid = require('node-hid'); } catch (e) { hidError = e; }
+    service = new Service({ dir: app.getPath('userData'), demo: DEMO, hid, prefs: () => settings, savePrefs: saveSettings });
+    service.on('status', (s) => send('status', s));
+    service.on('state', (s) => { send('state', s); buildTray(); });
+    service.on('live', (t) => send('live', t));
+    if (hidError && !DEMO) service.status = { state: 'error', message: hidError.message };
+    else service.start();
+    buildTray();
+    watchForeground();
+    listenSwap();
+    // Au démarrage du PC : pas de fenêtre, sauf si l'icône près de l'horloge est désactivée.
+    if (!HIDDEN) openWindow();
+    else if (!settings.tray) { openWindow(); win.minimize(); }
+  });
+}

@@ -1,0 +1,92 @@
+'use strict';
+const TABS = [['touch', ['Pression', 'Touch']], ['light', ['Éclairage', 'Lighting']], ['keys', ['Touches', 'Keys']], ['profiles', ['Profils', 'Profiles']], ['settings', ['Réglages', 'Settings']]];
+const PAGES = { touch: touchPage, light: lightPage, keys: keysPage, profiles: profilesPage, settings: settingsPage };
+
+function waitingPage() {
+  const st = S.status;
+  const text = {
+    search: [L('Branche ton clavier magnétique', 'Plug in your magnetic keyboard'), L('Aimant le trouve tout seul avec le câble USB. Si rien ne se passe, essaie un port directement sur le PC, sans hub.', 'Aimant finds it by itself over the USB cable. If nothing happens, try a port directly on the PC, without a hub.')],
+    reading: [L('Lecture du clavier…', 'Reading the keyboard…'), L('Une à deux secondes.', 'One or two seconds.')],
+    ready: [L('Lecture du clavier…', 'Reading the keyboard…'), ''],
+    unsupported: [L('Clavier non reconnu', 'Keyboard not recognised'), `${st.message || ''} ${L('Aimant n’y touche pas, pour ne pas risquer de le dérégler.', 'Aimant leaves it alone, to avoid messing up its settings.')}`],
+    dongle: [L('Branche le câble USB', 'Plug in the USB cable'), L('Aimant voit le récepteur sans fil, mais les réglages passent par le câble. Branche-le et mets le clavier en mode filaire ; les réglages restent ensuite dans le clavier.', 'Aimant sees the wireless receiver, but settings go over the cable. Plug it in and switch the keyboard to wired mode; the settings then stay in the keyboard.')],
+    error: [L('Impossible de lire le clavier', 'Cannot read the keyboard'), `${st.message || ''} ${L('Ferme le site de réglage officiel ou SignalRGB, puis rebranche le câble. Aimant réessaie tout seul.', 'Close the official settings site or SignalRGB, then replug the cable. Aimant retries by itself.')}`],
+  }[st.state];
+  return h('div', { class: 'waiting' },
+    h('div', { class: `magnet ${st.state === 'reading' ? 'busy' : ''}`, 'aria-hidden': 'true' }, h('i'), h('i')),
+    h('h1', {}, text[0]), h('p', {}, text[1]),
+    st.state !== 'reading' && st.state !== 'ready' && btn(L('Voir ce que Windows détecte', 'See what Windows detects'), async () => { S.diag = (await act('diagnostic', null, { quiet: true })) || []; render(); }),
+    S.diag && h('pre', { tabindex: 0 }, S.diag.length ? S.diag.map((d) => `${d.vid.toString(16).toUpperCase().padStart(4, '0')}:${d.pid.toString(16).toUpperCase().padStart(4, '0')}  ${d.product || L('(sans nom)', '(no name)')}`).join('\n') : L('Aucun appareil USB de saisie trouvé.', 'No USB input device found.')));
+}
+
+const winBtn = (id, label, d) => h('button', { type: 'button', class: `win-${id}`, title: label, 'aria-label': label, onclick: () => act(id, null, { quiet: true }) }, h('svg:svg', { width: 12, height: 12, viewBox: '0 0 12 12', 'aria-hidden': 'true' }, h('svg:path', { d })));
+
+function footer() {
+  const f = document.querySelector('footer');
+  if (!f) return;
+  const ready = !!S.kb;
+  f.replaceChildren(
+    h('span', { class: `link ${ready ? 'ok' : ''}` }, ready ? `${S.kb.model} ${L('connecté', 'connected')}` : L('Aucun clavier', 'No keyboard')),
+    S.demo && h('span', { class: 'demo' }, L('Mode démo : clavier simulé', 'Demo mode: simulated keyboard')) || '',
+    h('span', { class: 'grow' }),
+    h('span', {}, S.kb?.loading ? L('Lecture du profil…', 'Reading the profile…') : S.saving ? L('Envoi au clavier…', 'Sending to keyboard…') : S.savedAt && ready ? L('Enregistré dans le clavier', 'Saved in the keyboard') : ''));
+}
+
+function render() {
+  if (!S.settings) return;
+  document.documentElement.lang = S.settings.lang;
+  const active = document.activeElement?.dataset?.fid;
+  const scroll = [...document.querySelectorAll('[data-scroll]')].map((e) => [e.dataset.scroll, e.scrollTop]);
+  const mainTop = document.querySelector('main')?.scrollTop;
+  const hidden = { light: caps().noLight, keys: caps().noRemap, profiles: caps().noProfiles };
+  if (hidden[S.tab]) S.tab = 'touch';
+  const usable = S.kb || S.tab === 'settings';
+  section = null;
+  document.getElementById('app').replaceChildren(
+    h('header', {},
+      h('span', { class: 'brand' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, h('i'), h('i')), 'Aimant'),
+      h('nav', { role: 'tablist' }, TABS.filter(([id]) => !hidden[id]).map(([id, name]) => h('button', { type: 'button', role: 'tab', 'data-fid': `tab:${id}`, 'aria-selected': String(S.tab === id), onclick: () => go(id) }, pick(name)))),
+      h('span', { class: 'grow drag' }),
+      S.kb && !caps().noProfiles && h('label', { class: 'prof' }, L('Profil actif', 'Active profile'), h('select', { 'data-fid': 'prof', onchange: (e) => act('profile', +e.target.value) }, [0, 1, 2, 3].filter((n) => S.settings.enabled[n] || n === S.kb.profile).map((n) => h('option', { value: n, selected: n === S.kb.profile }, profileName(n))))),
+      h('div', { class: 'win' },
+        winBtn('minimize', L('Réduire', 'Minimize'), 'M1 6h10'),
+        winBtn('maximize', S.max ? L('Restaurer', 'Restore') : L('Agrandir', 'Maximize'), S.max ? 'M1.5 3.5h7v7h-7zM3.5 3.5v-2h7v7h-2' : 'M1.5 1.5h9v9h-9z'),
+        winBtn('close', L('Fermer', 'Close'), 'M1.5 1.5l9 9M10.5 1.5l-9 9'))),
+    h('main', { class: S.kb?.loading && S.tab !== 'settings' ? 'loading' : '' }, usable ? PAGES[S.tab]() : waitingPage()),
+    h('footer'));
+  footer();
+  if (mainTop) document.querySelector('main').scrollTop = mainTop;
+  for (const [id, top] of scroll) { const e = document.querySelector(`[data-scroll="${id}"]`); if (e) e.scrollTop = top; }
+  if (active) document.querySelector(`[data-fid="${CSS.escape(active)}"]`)?.focus({ preventScroll: true, focusVisible: false });
+}
+
+async function go(tab) {
+  if (S.calib) { S.calib = null; await act('calibrate', false, { quiet: true }); }
+  S.tab = tab;
+  S.swapPick = null;
+  S.dialog = null;
+  liveWanted();
+  render();
+}
+/** La course en direct ne tourne que quand on la regarde. */
+function liveWanted() { act('live', S.tab === 'touch' && !document.hidden, { quiet: true }); }
+document.addEventListener('visibilitychange', liveWanted);
+
+window.aimant.on('state', (kb) => {
+  S.kb = kb;
+  if (!kb) { S.calib = null; S.edit = null; S.key = null; }
+  if (kb && S.key && S.edit?.type === 'simple') openKey(S.key);
+  if (kb) liveWanted();
+  render();
+});
+window.aimant.on('status', (s) => { S.status = s; if (!S.kb) render(); });
+window.aimant.on('settings', (s) => { S.settings = s; render(); });
+window.aimant.on('live', onLive);
+window.aimant.on('max', (m) => { S.max = m; render(); });
+
+(async () => {
+  const r = (await window.aimant.do('hello')).ok;
+  Object.assign(S, { settings: r.settings, status: r.status, kb: r.state, demo: r.demo, version: r.version });
+  liveWanted();
+  render();
+})();

@@ -1,0 +1,77 @@
+{
+  "name": "aimant",
+  "productName": "Aimant",
+  "version": "1.3.1",
+  "description": "Réglages pour claviers magnétiques",
+  "author": "Aimant",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "demo": "electron . --demo",
+    "test": "node --test",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "@openmouse/keyboard-protocol": "1.27.0",
+    "koffi": "2.16.4",
+    "node-hid": "3.5.0"
+  },
+  "devDependencies": {
+    "@sparklinkplayjoy/protocol-keyboard": "1.0.8",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "fr.aimant.app",
+    "productName": "Aimant",
+    "npmRebuild": false,
+    "buildDependenciesFromSource": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**",
+      "package.json",
+      "!**/*.md",
+      "!node_modules/node-hid/{hidapi,src}/**",
+      "!node_modules/node-hid/prebuilds/!(HID-win32-x64)/**",
+      "!node_modules/koffi/build/koffi/!(win32_x64)/**",
+      "!node_modules/koffi/{src,vendor,doc,lib}/**",
+      "!node_modules/node-addon-api/**",
+      "!**/*.{lib,exp}"
+    ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "electronLanguages": [
+      "fr",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "artifactName": "Aimant-Installation.exe",
+      "installerLanguages": [
+        "fr_FR",
+        "en_US"
+      ],
+      "language": "1036",
+      "shortcutName": "Aimant",
+      "runAfterFinish": true
+    },
+    "publish": null
+  }
+}
