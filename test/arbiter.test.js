@@ -89,7 +89,7 @@ test('Polar : sauvegarde, restauration, réponse perdue, table inattendue', asyn
   await assert.rejects(kb.restore(s, { ...before, family: 'royuan' }), /autre clavier/);
   sim.profiles[0].travel.pop();
   const n = sim.sent.length;
-  await assert.rejects(kb.setTravel(s, [26], { act: 300 }), /touches au lieu/);
+  await assert.rejects(kb.setTravel(s, [26], { act: 300 }), /inattendue/);
   assert.ok(sim.sent.slice(n).every((f) => (f[1] & 63) !== CMD.SET_TRAVEL), 'rien n’est écrit');
 });
 
@@ -127,4 +127,33 @@ test('Polar : service, trois profils, changement au clavier retenu', async () =>
   assert.deepEqual(sim.profiles.map((x) => x.map[71][0]), [165, 165, 165]);
   assert.deepEqual(warns, []);
   await s.stop();
+});
+
+test('Polar : tables avec ou sans la case vide finale, anciens et nouveaux réglages', async () => {
+  for (const o of [{}, { ghostTravel: true }, { ghostMap: true }, { ghostTravel: true, ghostMap: true, longUser: true }]) {
+    const sim = new ArbiterSim(o);
+    const kb = new ArbiterKeyboard(sim, { timeout: 60 });
+    const s = await kb.readState(0xa001);
+    const size = o.ghostTravel ? 82 : 81;
+    assert.equal(kb.view(s).keys.length, 81);
+    await kb.setTravel(s, [26], { act: 700, mode: 'rapid', rtRelease: 200 });
+    const w = s.keys.find((k) => k.code === 26).pos;
+    assert.deepEqual(sim.profiles[0].travel[w], [7, 2]);
+    assert.equal(sim.profiles[0].travel.length, size);
+    assert.equal(sim.profiles[0].travel.filter((v) => v.join() !== '10,10').length, 1);
+    await kb.writeValues(s, [[26, 1, 82]]);
+    const half = sim.profiles[0].map.length / 2;
+    assert.deepEqual(sim.profiles[0].map[half + w], [38, 0]);
+    assert.equal(key(kb, s, 26).layers[1], 82);
+    await kb.setAdv(s, 4, { type: 'socd', keys: [4, 7] });
+    assert.deepEqual(kb.view(s).keys.filter((k) => k.adv).map((k) => k.code).sort(), [4, 7]);
+    if (o.longUser) assert.deepEqual([sim.profiles[0].user.length, ...sim.profiles[0].user.slice(0, 3)], [10, 0, 7, 9]);
+  }
+});
+
+test('Polar : un ordre de touches inconnu bloque tout, sans écriture', async () => {
+  const sim = new ArbiterSim();
+  sim.profiles[0].map.reverse();
+  await assert.rejects(new ArbiterKeyboard(sim, { timeout: 60 }).readState(0xa001), /Ordre des touches/);
+  assert.ok(sim.sent.every((f) => ![CMD.SET_TRAVEL, CMD.SET_KEYS, CMD.SET_LIGHT, CMD.SET_USER].includes(f[1] & 0x3f)));
 });

@@ -1,17 +1,18 @@
 'use strict';
 /** Un Polar 75 PRO qui n'existe qu'en mémoire : mode démo et tests. */
-const { CMD, KEYS, FN_FACTORY, TRAVEL_KEYS, MAP_KEYS, checksum } = require('./arbiter');
+const { CMD, KEYS, FN_FACTORY, checksum } = require('./arbiter');
 
-const newProfile = (travel, effect) => ({
-  travel: Array.from({ length: TRAVEL_KEYS }, () => [travel, travel]),
-  map: [...KEYS.map(([vk]) => [vk, 0]), ...KEYS.map(([vk]) => [FN_FACTORY[vk] ?? vk, 0])],
+const newProfile = (travel, effect, { ghostTravel, ghostMap, longUser }) => ({
+  travel: Array.from({ length: ghostTravel ? 82 : 81 }, () => [travel, travel]),
+  map: [...KEYS.map(([vk]) => [vk, 0]), ...(ghostMap ? [[0, 0]] : []), ...KEYS.map(([vk]) => [FN_FACTORY[vk] ?? vk, 0]), ...(ghostMap ? [[0, 0]] : [])],
   light: [1, effect, 9, 1, 3, 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0, 255, 0, 255, 0, 255, 255],
-  user: [0, 1, 0, 0, 42, 44],
+  user: longUser ? [0, 7, 9, 1, 0, 0, 42, 44, 0, 0] : [0, 1, 0, 0, 42, 44],
 });
 
 class ArbiterSim {
-  constructor() {
-    this.profiles = [newProfile(10, 2), newProfile(5, 1), newProfile(1, 4)];
+  /** Par défaut, comme un vrai Polar 75 PRO : pas de case vide en fin de table. */
+  constructor(o = {}) {
+    this.profiles = [newProfile(10, 2, o), newProfile(5, 1, o), newProfile(1, 4, o)];
     this.active = 2; // le vrai clavier garde le dernier profil utilisé
     this.sent = [];
     this.drop = 0;

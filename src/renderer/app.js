@@ -2,6 +2,14 @@
 const TABS = [['touch', ['Pression', 'Touch']], ['light', ['Éclairage', 'Lighting']], ['keys', ['Touches', 'Keys']], ['profiles', ['Profils', 'Profiles']], ['settings', ['Réglages', 'Settings']]];
 const PAGES = { touch: touchPage, light: lightPage, keys: keysPage, profiles: profilesPage, settings: settingsPage };
 
+function diagText(d) {
+  const id = (n) => n.toString(16).toUpperCase().padStart(4, '0');
+  const list = (d?.devices || []).map((x) => `${id(x.vid)}:${id(x.pid)}  ${x.product || L('(sans nom)', '(no name)')}`);
+  const out = list.length ? list : [L('Aucun appareil USB de saisie trouvé.', 'No USB input device found.')];
+  if (d?.trace?.length) out.push('', L('Dernières réponses du clavier :', 'Last replies from the keyboard:'), ...d.trace);
+  return [`Aimant ${S.version || ''}`.trim(), ...out].join('\n');
+}
+
 function waitingPage() {
   const st = S.status;
   const text = {
@@ -15,8 +23,9 @@ function waitingPage() {
   return h('div', { class: 'waiting' },
     h('div', { class: `magnet ${st.state === 'reading' ? 'busy' : ''}`, 'aria-hidden': 'true' }, h('i'), h('i')),
     h('h1', {}, text[0]), h('p', {}, text[1]),
-    st.state !== 'reading' && st.state !== 'ready' && btn(L('Voir ce que Windows détecte', 'See what Windows detects'), async () => { S.diag = (await act('diagnostic', null, { quiet: true })) || []; render(); }),
-    S.diag && h('pre', { tabindex: 0 }, S.diag.length ? S.diag.map((d) => `${d.vid.toString(16).toUpperCase().padStart(4, '0')}:${d.pid.toString(16).toUpperCase().padStart(4, '0')}  ${d.product || L('(sans nom)', '(no name)')}`).join('\n') : L('Aucun appareil USB de saisie trouvé.', 'No USB input device found.')));
+    st.state !== 'reading' && st.state !== 'ready' && btn(L('Voir ce que Windows détecte', 'See what Windows detects'), async () => { S.diag = diagText(await act('diagnostic', null, { quiet: true })); render(); }),
+    S.diag && h('pre', { tabindex: 0 }, S.diag),
+    S.diag && btn(L('Copier le diagnostic', 'Copy the diagnostic'), async () => { await navigator.clipboard.writeText(S.diag); toast(L('Diagnostic copié', 'Diagnostic copied')); }));
 }
 
 const winBtn = (id, label, d) => h('button', { type: 'button', class: `win-${id}`, title: label, 'aria-label': label, onclick: () => act(id, null, { quiet: true }) }, h('svg:svg', { width: 12, height: 12, viewBox: '0 0 12 12', 'aria-hidden': 'true' }, h('svg:path', { d })));

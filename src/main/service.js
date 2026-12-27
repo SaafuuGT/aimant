@@ -180,6 +180,7 @@ class Service extends EventEmitter {
       this.state = await this.#queue(() => kb.readState(pid));
     } catch (e) {
       if (this.kb === kb) this.kb = null;
+      this.lastFailure = [e.message, ...(kb.trace || [])];
       await kb.close();
       throw e;
     }
@@ -422,14 +423,14 @@ class Service extends EventEmitter {
   }
 
   async diagnostic() {
-    if (!this.hid) return [];
+    if (!this.hid) return { devices: [], trace: [] };
     const all = await this.hid.devicesAsync();
     const seen = new Map();
     for (const d of all) {
       const id = `${d.vendorId}:${d.productId}`;
       if (!seen.has(id)) seen.set(id, { vid: d.vendorId, pid: d.productId, product: (d.product || '').trim() });
     }
-    return [...seen.values()];
+    return { devices: [...seen.values()], trace: this.lastFailure || [] };
   }
 }
 

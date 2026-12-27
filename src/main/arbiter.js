@@ -7,8 +7,7 @@
  * La somme des 64 octets vaut 85. Une table (course, touches) part et revient en
  * entier, par paquets de 29 touches : [numéro | total << 4, a, b, a, b…].
  * Format lu dans l'app web du fabricant (app.arbiterstudio.com) et recoupé avec
- * https://github.com/OpenMouse-Project/keyboard-protocol. Pas encore essayé sur
- * un vrai clavier : chaque écriture est relue.
+ * https://github.com/OpenMouse-Project/keyboard-protocol. Chaque écriture est relue.
  *
  * Même interface que la classe Keyboard de protocol.js.
  */
@@ -20,8 +19,14 @@ const USAGE_PAGE = 0xff02;
 const USAGE = 1;
 const PROFILES = 3;
 const PER_PACKET = 29;
-const TRAVEL_KEYS = 82;
 const MAP_KEYS = 81;
+/**
+ * Le plan du fabricant finit par une case vide. Selon le micrologiciel, elle est envoyée ou non :
+ * un vrai Polar 75 PRO donne 81 courses, alors que l'app web en attend 82. Elle est toujours
+ * la dernière, donc la position des vraies touches ne change pas.
+ */
+const TRAVEL_SIZES = [81, 82];
+const MAP_SIZES = [162, 164];
 
 const CMD = {
   SET_TRAVEL: 0, GET_TRAVEL: 1, GET_VERSION: 2, GET_SERIAL: 13, SET_LIGHT: 24, GET_LIGHT: 25,
@@ -121,7 +126,12 @@ class ArbiterKeyboard {
     this.timeout = timeout;
     this.tries = tries;
     this.waiting = null;
+    this.trace = []; // dernières réponses, pour le diagnostic (sans le numéro de série)
     transport.onReport((r) => {
+      if ((r[1] & 0x3f) !== CMD.GET_SERIAL) {
+        this.trace.push(Buffer.from(r).toString('hex').replace(/(00)+$/, ''));
+        if (this.trace.length > 16) this.trace.shift();
+      }
       // Profil changé depuis le clavier (Fn + Alt + 1, 2 ou 3).
       if (r[0] === 4 && r[1] === 0xc9) { if (r[3] < PROFILES) onProfile(r[3]); return; }
       this.waiting?.(r);
@@ -162,14 +172,20 @@ class ArbiterKeyboard {
   }
 
   /** Lit une table entière : [[a, b], …]. Une taille inattendue bloque tout, y compris l'écriture. */
-  async readTable(cmd, count) {
-    const total = Math.ceil(count / PER_PACKET);
+  async readTable(cmd, sizes) {
+    const total = Math.ceil(Math.max(...sizes) / PER_PACKET);
     const out = [];
+    const got = [];
     for (let i = 0; i < total; i++) {
       const d = await this.request(cmd, [i | (total << 4)]);
-      for (let j = 1; j + 1 < d.length; j += 2) out.push([d[j], d[j + 1]]);
+      const n = Math.floor((d.length - 1) / 2);
+      for (let j = 0; j < n; j++) out.push([d[1 + 2 * j], d[2 + 2 * j]]);
+      got.push(n);
     }
-    if (out.length !== count) throw new KeyboardError('layout', `Le clavier a renvoyé ${out.length} touches au lieu de ${count}.`);
+    // Un paquet incomplet au milieu décalerait toutes les touches suivantes.
+    if (!sizes.includes(out.length) || got.slice(0, -1).some((n) => n !== PER_PACKET)) {
+      throw new KeyboardError('layout', `Table ${cmd} inattendue : ${got.join(' + ')} touches.`);
+    }
     return out;
   }
 
@@ -194,8 +210,10 @@ class ArbiterKeyboard {
   }
 
   async readProfile() {
-    const travel = await this.readTable(CMD.GET_TRAVEL, TRAVEL_KEYS);
-    const map = await this.readTable(CMD.GET_KEYS, 2 * MAP_KEYS);
+    const travel = await this.readTable(CMD.GET_TRAVEL, TRAVEL_SIZES);
+    const map = await this.readTable(CMD.GET_KEYS, MAP_SIZES);
+    const same = KEYS.filter(([vk], pos) => map[pos][0] === vk).length;
+    if (same < MAP_KEYS / 2) throw new KeyboardError('layout', `Ordre des touches inattendu (${same} sur ${MAP_KEYS}).`);
     const keys = KEYS.map(([vk, x, y, w], pos) => ({
       code: vk === 245 ? 1 : VK[vk], pos, row: y, col: Math.round(x), at: { x, y, w, h: 1 }, rgb: [0, 0, 0],
       make: travel[pos][0], brk: travel[pos][1], raw: {},
@@ -209,7 +227,7 @@ class ArbiterKeyboard {
     for (const k of s.keys) {
       const own = KEYS[k.pos][0];
       const v = decodeKey(...map[k.pos], 0, own);
-      k.raw = { 0: k.code === 1 && v === FN ? 0xf001 : v, 1: decodeKey(...map[MAP_KEYS + k.pos], 1, own) };
+      k.raw = { 0: k.code === 1 && v === FN ? 0xf001 : v, 1: decodeKey(...map[map.length / 2 + k.pos], 1, own) };
     }
   }
 
@@ -221,18 +239,21 @@ class ArbiterKeyboard {
 
   async readLight() {
     const d = await this.request(CMD.GET_LIGHT);
-    if (d.length !== 26) throw new KeyboardError('layout', 'Réponse d’éclairage illisible.');
+    if (d.length < 26) throw new KeyboardError('layout', `Réponse d’éclairage illisible (${d.length} octets).`);
+    this.lightTail = [...d.subarray(26)];
     return {
       on: d[0] > 0, mode: d[1], brightness: Math.min(d[2], 9), speed: 3 - Math.min(d[3], 3), index: Math.min(d[4], 6), forward: true, sleep: 0,
       colors: Array.from({ length: 7 }, (_, i) => [...d.subarray(5 + 3 * i, 8 + 3 * i)]),
     };
   }
 
-  /** Super Tap : les deux touches opposées, ou null. */
+  /** Super Tap : les deux touches opposées, ou null. Les claviers récents ajoutent deux octets devant. */
   async readPair() {
     const d = await this.request(CMD.GET_USER);
-    if (d.length < 6 || !d[2] || !KEYS[d[4]] || !KEYS[d[5]]) return null;
-    return [d[4], d[5]];
+    this.user = [...d];
+    const at = d.length >= 8 ? 4 : 2; // position de l'interrupteur ; les deux touches suivent, deux octets plus loin
+    if (d.length < 6 || !d[at] || !KEYS[d[at + 2]] || !KEYS[d[at + 3]]) return null;
+    return [d[at + 2], d[at + 3]];
   }
 
   // ---- écriture : relue après envoi --------------------------------------
@@ -240,10 +261,10 @@ class ArbiterKeyboard {
   /** changes : Map position → { make, brk }. Part de la table du clavier, jamais d'une copie. */
   async writeTravel(s, changes) {
     if (!changes.size) return;
-    const table = await this.readTable(CMD.GET_TRAVEL, TRAVEL_KEYS);
+    const table = await this.readTable(CMD.GET_TRAVEL, TRAVEL_SIZES);
     for (const [pos, c] of changes) table[pos] = [c.make ?? table[pos][0], c.brk ?? table[pos][1]];
     await this.writeTable(CMD.SET_TRAVEL, table);
-    const now = await this.readTable(CMD.GET_TRAVEL, TRAVEL_KEYS);
+    const now = await this.readTable(CMD.GET_TRAVEL, TRAVEL_SIZES);
     for (const k of s.keys) [k.make, k.brk] = now[k.pos];
     s.global = this.globalOf(s.keys);
     if (now.some((v, i) => v.join() !== table[i].join())) throw new KeyboardError('kept', "Le clavier n'a pas gardé toutes les valeurs envoyées.");
@@ -269,14 +290,14 @@ class ArbiterKeyboard {
 
   /** values : [[touche, couche (0 = normale, 1 = Fn), fonction]] */
   async writeValues(s, values) {
-    const table = await this.readTable(CMD.GET_KEYS, 2 * MAP_KEYS);
+    const table = await this.readTable(CMD.GET_KEYS, MAP_SIZES);
     for (const [code, layer, value] of values) {
       const k = s.keys.find((x) => x.code === code);
       if (!k || layer > 1) throw new KeyboardError('key', 'Touche ou couche inconnue.');
-      table[layer * MAP_KEYS + k.pos] = encodeKey(value, layer, KEYS[k.pos][0]);
+      table[(layer * table.length) / 2 + k.pos] = encodeKey(value, layer, KEYS[k.pos][0]);
     }
     await this.writeTable(CMD.SET_KEYS, table);
-    const now = await this.readTable(CMD.GET_KEYS, 2 * MAP_KEYS);
+    const now = await this.readTable(CMD.GET_KEYS, MAP_SIZES);
     this.#readMap(s, now);
     if (now.some((v, i) => v.join() !== table[i].join())) throw new KeyboardError('kept', "Le clavier n'a pas gardé toutes les valeurs envoyées.");
   }
@@ -294,7 +315,7 @@ class ArbiterKeyboard {
       l.on ? 1 : 0, l.mode, clamp(l.brightness, 0, 9), 3 - clamp(l.speed, 0, 3), clamp(l.index, 0, 6), ...l.colors.flat(),
     ];
     if (!EFFECTS.some(([id]) => id === l.mode) || data.length !== 26) throw new KeyboardError('type', 'Ce clavier ne propose pas cet effet.');
-    await this.request(CMD.SET_LIGHT, data);
+    await this.request(CMD.SET_LIGHT, [...data, ...this.lightTail]);
     s.light = await this.readLight();
     const same = ['on', 'mode', 'brightness', 'speed', 'index'].every((f) => s.light[f] === l[f]) && s.light.colors.join() === l.colors.join();
     if (!same) throw new KeyboardError('kept', "Le clavier n'a pas gardé l'éclairage.");
@@ -302,7 +323,9 @@ class ArbiterKeyboard {
 
   async writePair(s, pair) {
     const [a, b] = pair || (await this.readPair()) || [KEYS.findIndex(([vk]) => vk === 65), KEYS.findIndex(([vk]) => vk === 68)];
-    await this.request(CMD.SET_USER, [0, 1, pair ? 1 : 0, 0, a, b]);
+    if (this.user.length < 6) throw new KeyboardError('type', 'Ce clavier ne propose pas cette fonction.');
+    const head = [1, pair ? 1 : 0, 0, a, b];
+    await this.request(CMD.SET_USER, this.user.length >= 8 ? [this.user[0], this.user[1], this.user[2], ...head, ...this.user.slice(8)] : [0, ...head]);
     s.pair = await this.readPair();
     if (String(s.pair) !== String(pair)) throw new KeyboardError('kept', "Le clavier n'a pas gardé ce réglage.");
   }
@@ -368,4 +391,4 @@ class ArbiterKeyboard {
   async readTravel() { return null; }
 }
 
-module.exports = { ArbiterKeyboard, encode, checksum, decodeKey, encodeKey, KEYS, VK, FN_FACTORY, CMD, VID, PIDS, USAGE_PAGE, USAGE, PROFILES, TRAVEL_KEYS, MAP_KEYS };
+module.exports = { ArbiterKeyboard, encode, checksum, decodeKey, encodeKey, KEYS, VK, FN_FACTORY, CMD, VID, PIDS, USAGE_PAGE, USAGE, PROFILES, MAP_KEYS };
