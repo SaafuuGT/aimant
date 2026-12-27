@@ -178,8 +178,16 @@ class Section {
       if ((!this.armed && d >= act) || (this.armed && d >= this.low + rtPress)) { this.on = true; this.armed = true; this.peak = d; }
     }
   }
+  /** Sans profondeur connue : active (au point de déclenchement) ou relâchée (en haut). */
+  signal(on) {
+    this.on = on;
+    this.#draw(on ? this.v.act : 0);
+  }
   push(d) {
     this.#logic(d);
+    this.#draw(d);
+  }
+  #draw(d) {
     const now = performance.now();
     this.trace.push([now, d, this.on]);
     while (this.trace.length && now - this.trace[0][0] > 3200) this.trace.shift();

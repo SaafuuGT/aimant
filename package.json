@@ -2,7 +2,7 @@
   "name": "aimant",
   "productName": "Aimant",
   "version": "1.4.0",
-  "description": "Réglages pour claviers magnétiques, sans compte ni pub",
+  "description": "Réglages pour claviers magnétiques et souris, sans compte ni pub",
   "author": "saafuu",
   "main": "src/main/main.js",
   "scripts": {
@@ -15,9 +15,10 @@
   },
   "dependencies": {
     "@openmouse/keyboard-protocol": "1.27.0",
+    "@openmouse/protocol": "0.93.0",
+    "electron-updater": "6.8.11",
     "koffi": "2.16.4",
-    "node-hid": "3.5.0",
-    "electron-updater": "6.8.11"
+    "node-hid": "3.5.0"
   },
   "devDependencies": {
     "@sparklinkplayjoy/protocol-keyboard": "1.0.8",
@@ -42,6 +43,7 @@
       "!node_modules/koffi/build/koffi/!(win32_x64)/**",
       "!node_modules/koffi/{src,vendor,doc,lib}/**",
       "!node_modules/node-addon-api/**",
+      "!node_modules/@openmouse/**/*.{map,d.ts,ts}",
       "!**/*.{lib,exp}"
     ],
     "asarUnpack": [

@@ -98,10 +98,10 @@ function touchPage() {
         !caps().noCalibrate && btn(L('Calibrer', 'Calibrate'), async () => { if (await act('calibrate', true)) { S.calib = {}; render(); } })),
       kb, settings),
     h('aside', { class: 'panel gauge' },
-      h('h2', {}, L('Enfoncement en direct', 'Live travel')),
+      h('h2', {}, caps().noLive ? L('Déclenchement en direct', 'Live actuation') : L('Enfoncement en direct', 'Live travel')),
       section.el,
-      h('p', { class: 'readout' }, h('b', { id: 'live-key' }, nameOf(S.focus)), h('span', { id: 'live-mm' }, `${mm(0)} mm`)),
-      h('p', { class: 'hint' }, caps().noLive ? L('La course en direct n’est pas disponible pour ce clavier.', 'Live travel is not available for this keyboard.') : L('Appuie sur une touche pour voir sa course. La ligne rouge se fait glisser. La trace est rouge quand la touche est active, calculée d’après tes réglages.', 'Press a key to see its travel. Drag the red line. The trace is red while the key is active, computed from your settings.'))));
+      h('p', { class: 'readout' }, h('b', { id: 'live-key' }, nameOf(S.focus)), h('span', { id: 'live-mm' }, caps().noLive ? pressText(false) : `${mm(0)} mm`)),
+      h('p', { class: 'hint' }, caps().noLive ? L('Appuie sur une touche : elle s’allume tant qu’elle est active. Ce clavier n’envoie pas la profondeur exacte, donc pas de millimètres. La trace monte et descend au moment du déclenchement et du relâchement.', 'Press a key: it lights up while it is active. This keyboard does not send the exact depth, so no millimeters here. The trace steps when the key fires and when it releases.') : L('Appuie sur une touche pour voir sa course. La ligne rouge se fait glisser. La trace est rouge quand la touche est active, calculée d’après tes réglages.', 'Press a key to see its travel. Drag the red line. The trace is red while the key is active, computed from your settings.'))));
 }
 
 function calibPage() {
@@ -141,6 +141,50 @@ function onLive(t) {
   document.getElementById('live-key').textContent = nameOf(S.focus);
   document.getElementById('live-mm').textContent = `${mm(t[S.focus] || 0)} mm`;
 }
+
+/**
+ * Claviers qui n'envoient pas la profondeur : on montre ce que Windows reçoit,
+ * c'est-à-dire l'instant où la touche s'active et celui où elle se relâche.
+ */
+const pressed = new Set();
+const pressText = (on) => (on ? L('active', 'active') : L('relâchée', 'released'));
+let pressTimer = null;
+let pressAt = 0;
+const pressView = () => S.section === 'kb' && S.tab === 'touch' && !!S.kb && !!caps().noLive;
+
+function showPressed() {
+  if (!pressView() || !section) return;
+  for (const el of document.querySelectorAll('.board .key')) el.classList.toggle('down', pressed.has(+el.dataset.code));
+  const on = pressed.has(S.focus);
+  section.signal(on);
+  document.getElementById('live-key').textContent = nameOf(S.focus);
+  document.getElementById('live-mm').textContent = pressText(on);
+}
+function pressEvent(e) {
+  if (!pressView()) return;
+  const usage = USAGE[e.code];
+  const key = usage && !e.repeat && (S.kb.keys.find((k) => k.raw?.[0] === usage) || keyOf(usage));
+  if (!key) return;
+  const down = e.type === 'keydown';
+  // AltGr arrive de Windows comme Ctrl gauche + Alt droit : ce Ctrl n'a pas été touché.
+  if (down && usage === 230 && e.getModifierState?.('AltGraph')) pressed.delete((S.kb.keys.find((k) => k.raw?.[0] === 224) || {}).code ?? 224);
+  if (down) pressed.add(key.code); else pressed.delete(key.code);
+  if (down && key.code !== S.focus && (!S.sel.size || S.sel.has(key.code))) {
+    S.focus = key.code;
+    section.trace = [];
+    section.set({ act: key.mode === 'global' ? S.kb.global.act : key.act, rapid: key.mode === 'rapid', rtPress: key.rtPress, rtRelease: key.rtRelease });
+  }
+  pressAt = performance.now();
+  showPressed();
+  // La trace défile encore un peu après la dernière frappe, puis tout s'arrête.
+  pressTimer ||= setInterval(() => {
+    if (!pressView() || (!pressed.size && performance.now() - pressAt > 3400)) { clearInterval(pressTimer); pressTimer = null; }
+    showPressed();
+  }, 33);
+}
+window.addEventListener('keydown', pressEvent, true);
+window.addEventListener('keyup', pressEvent, true);
+window.addEventListener('blur', () => { pressed.clear(); showPressed(); });
 
 /* ---- Éclairage ---------------------------------------------------------- */
 
@@ -435,6 +479,7 @@ function settingsPage() {
         btn(L('Enregistrer dans un fichier', 'Save to a file'), async () => { if (await act('export', null, { quiet: true })) toast(L('Réglages enregistrés.', 'Settings saved.')); }),
         btn(L('Charger un fichier', 'Load a file'), async () => { if (await act('import')) toast(L('Réglages chargés dans le clavier.', 'Settings loaded into the keyboard.')); }),
         btn(L('Revenir à la première sauvegarde', 'Go back to the first backup'), async () => { if (await act('original')) toast(L('Première sauvegarde remise.', 'First backup restored.')); }))),
+    mouseInfoPanel(),
     kb && h('section', { class: 'panel' }, h('h2', {}, L('Clavier', 'Keyboard')),
       kb.rate !== null && h('label', { class: 'field' }, L('Fréquence d’envoi (polling)', 'Polling rate'), h('select', { 'data-fid': 'rate', onchange: async (e) => {
         const i = +e.target.value;
@@ -456,5 +501,5 @@ function settingsPage() {
         S.update.state === 'ready' ? h('button', { type: 'button', class: 'main', onclick: () => act('installUpdate', null, { quiet: true }) }, L('Installer et relancer', 'Install and restart'))
           : S.update.state !== 'off' && btn(L('Chercher une mise à jour', 'Check for updates'), () => act('checkUpdate', null, { quiet: true }), { disabled: ['checking', 'downloading'].includes(S.update.state) }),
         btn(L('Voir le code sur GitHub', 'View code on GitHub'), () => act('openRepo', null, { quiet: true }))),
-      h('p', { class: 'hint' }, `By saafuu. ${L('Application libre et non officielle, sans lien avec les fabricants des claviers.', 'Free, open-source and unofficial app, not affiliated with any keyboard maker.')}`)));
+      h('p', { class: 'hint' }, `By saafuu. ${L('Application libre et non officielle, sans lien avec les fabricants des claviers et des souris.', 'Free, open-source and unofficial app, not affiliated with any keyboard or mouse maker.')}`)));
 }

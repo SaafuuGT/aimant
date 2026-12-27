@@ -7,8 +7,14 @@ function diagText(d) {
   const list = (d?.devices || []).map((x) => `${id(x.vid)}:${id(x.pid)}  ${x.product || L('(sans nom)', '(no name)')}`);
   const out = list.length ? list : [L('Aucun appareil USB de saisie trouvé.', 'No USB input device found.')];
   if (d?.trace?.length) out.push('', L('Dernières réponses du clavier :', 'Last replies from the keyboard:'), ...d.trace);
+  if (d?.mouse?.length) out.push('', L('Souris essayées :', 'Mice tried:'), ...d.mouse);
   return [`Aimant ${S.version || ''}`.trim(), ...out].join('\n');
 }
+
+const diagnosticTools = () => [
+  btn(L('Voir ce que Windows détecte', 'See what Windows detects'), async () => { S.diag = diagText(await act('diagnostic', null, { quiet: true })); render(); }),
+  S.diag && h('pre', { tabindex: 0 }, S.diag),
+  S.diag && btn(L('Copier le diagnostic', 'Copy the diagnostic'), async () => { await navigator.clipboard.writeText(S.diag); toast(L('Diagnostic copié', 'Diagnostic copied')); })];
 
 function waitingPage() {
   const st = S.status;
@@ -23,9 +29,7 @@ function waitingPage() {
   return h('div', { class: 'waiting' },
     h('div', { class: `magnet ${st.state === 'reading' ? 'busy' : ''}`, 'aria-hidden': 'true' }, h('i'), h('i')),
     h('h1', {}, text[0]), h('p', {}, text[1]),
-    st.state !== 'reading' && st.state !== 'ready' && btn(L('Voir ce que Windows détecte', 'See what Windows detects'), async () => { S.diag = diagText(await act('diagnostic', null, { quiet: true })); render(); }),
-    S.diag && h('pre', { tabindex: 0 }, S.diag),
-    S.diag && btn(L('Copier le diagnostic', 'Copy the diagnostic'), async () => { await navigator.clipboard.writeText(S.diag); toast(L('Diagnostic copié', 'Diagnostic copied')); }));
+    st.state !== 'reading' && st.state !== 'ready' && diagnosticTools());
 }
 
 const winBtn = (id, label, d) => h('button', { type: 'button', class: `win-${id}`, title: label, 'aria-label': label, onclick: () => act(id, null, { quiet: true }) }, h('svg:svg', { width: 12, height: 12, viewBox: '0 0 12 12', 'aria-hidden': 'true' }, h('svg:path', { d })));
@@ -33,12 +37,16 @@ const winBtn = (id, label, d) => h('button', { type: 'button', class: `win-${id}
 function footer() {
   const f = document.querySelector('footer');
   if (!f) return;
-  const ready = !!S.kb;
+  const link = (ok, text) => h('span', { class: `link ${ok ? 'ok' : ''}` }, text);
+  const m = S.mouse;
+  const saved = S.saving ? (S.section === 'mouse' ? L('Envoi à la souris…', 'Sending to mouse…') : L('Envoi au clavier…', 'Sending to keyboard…'))
+    : S.savedAt && (S.section === 'mouse' ? m : S.section === 'kb' && S.kb) ? (S.section === 'mouse' ? L('Enregistré dans la souris', 'Saved in the mouse') : L('Enregistré dans le clavier', 'Saved in the keyboard')) : '';
   f.replaceChildren(
-    h('span', { class: `link ${ready ? 'ok' : ''}` }, ready ? `${S.kb.model} ${L('connecté', 'connected')}` : L('Aucun clavier', 'No keyboard')),
-    S.demo && h('span', { class: 'demo' }, L('Mode démo : clavier simulé', 'Demo mode: simulated keyboard')) || '',
+    link(S.kb, S.kb ? `${S.kb.model} ${L('connecté', 'connected')}` : L('Aucun clavier', 'No keyboard')),
+    link(m && !m.asleep, m ? `${m.name}${m.battery ? ` : ${m.battery.percent} %` : ''}` : L('Aucune souris', 'No mouse')),
+    S.demo && h('span', { class: 'demo' }, L('Mode démo : appareils simulés', 'Demo mode: simulated devices')) || '',
     h('span', { class: 'grow' }),
-    h('span', {}, S.kb?.loading ? L('Lecture du profil…', 'Reading the profile…') : S.saving ? L('Envoi au clavier…', 'Sending to keyboard…') : S.savedAt && ready ? L('Enregistré dans le clavier', 'Saved in the keyboard') : ''));
+    h('span', {}, S.section === 'kb' && S.kb?.loading ? L('Lecture du profil…', 'Reading the profile…') : saved));
 }
 
 function render() {
@@ -49,20 +57,28 @@ function render() {
   const mainTop = document.querySelector('main')?.scrollTop;
   const hidden = { light: caps().noLight, keys: caps().noRemap, profiles: caps().noProfiles };
   if (hidden[S.tab]) S.tab = 'touch';
-  const usable = S.kb || S.tab === 'settings';
+  const isMouse = S.section === 'mouse';
+  const home = S.section === 'home';
+  const tabs = home ? [['menu', ['Mes appareils', 'My devices']], ['settings', ['Réglages', 'Settings']]] : isMouse ? MTABS : TABS.filter(([id]) => !hidden[id]);
+  const current = home ? S.htab : isMouse ? S.mtab : S.tab;
+  const body = current === 'settings' ? settingsPage
+    : home ? homePage
+      : isMouse ? (S.mouse?.ready ? MPAGES[S.mtab] : mouseWaiting)
+        : S.kb ? PAGES[S.tab] : waitingPage;
   section = null;
   document.getElementById('app').replaceChildren(
     h('header', {},
-      h('span', { class: 'brand' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, h('i'), h('i')), 'Aimant', h('small', {}, 'by saafuu')),
-      h('nav', { role: 'tablist' }, TABS.filter(([id]) => !hidden[id]).map(([id, name]) => h('button', { type: 'button', role: 'tab', 'data-fid': `tab:${id}`, 'aria-selected': String(S.tab === id), onclick: () => go(id) }, pick(name)))),
+      h('button', { type: 'button', class: 'brand', 'data-fid': 'home', 'aria-label': L('Aimant, menu principal', 'Aimant, main menu'), onclick: () => leave() }, h('span', { class: 'mark', 'aria-hidden': 'true' }, h('i'), h('i')), 'Aimant', h('small', {}, 'by saafuu')),
+      !home && h('div', { class: 'which' }, segmented(L('Appareil', 'Device'), [['kb', L('Clavier', 'Keyboard')], ['mouse', L('Souris', 'Mouse')]], S.section, enter)),
+      h('nav', { role: 'tablist' }, tabs.map(([id, name]) => h('button', { type: 'button', role: 'tab', 'data-fid': `tab:${id}`, 'aria-selected': String(current === id), onclick: () => go(id) }, pick(name)))),
       h('span', { class: 'grow drag' }),
       S.update.state === 'ready' && h('button', { type: 'button', class: 'main update', title: L(`Installer la version ${S.update.version} et relancer Aimant`, `Install version ${S.update.version} and restart Aimant`), onclick: () => act('installUpdate', null, { quiet: true }) }, L('Mettre à jour', 'Update')),
-      S.kb && !caps().noProfiles && h('label', { class: 'prof' }, L('Profil actif', 'Active profile'), h('select', { 'data-fid': 'prof', onchange: (e) => act('profile', +e.target.value) }, slots().filter((n) => S.settings.enabled[n] || n === S.kb.profile).map((n) => h('option', { value: n, selected: n === S.kb.profile }, profileName(n))))),
+      !home && !isMouse && S.kb && !caps().noProfiles && h('label', { class: 'prof' }, L('Profil actif', 'Active profile'), h('select', { 'data-fid': 'prof', onchange: (e) => act('profile', +e.target.value) }, slots().filter((n) => S.settings.enabled[n] || n === S.kb.profile).map((n) => h('option', { value: n, selected: n === S.kb.profile }, profileName(n))))),
       h('div', { class: 'win' },
         winBtn('minimize', L('Réduire', 'Minimize'), 'M1 6h10'),
         winBtn('maximize', S.max ? L('Restaurer', 'Restore') : L('Agrandir', 'Maximize'), S.max ? 'M1.5 3.5h7v7h-7zM3.5 3.5v-2h7v7h-2' : 'M1.5 1.5h9v9h-9z'),
         winBtn('close', L('Fermer', 'Close'), 'M1.5 1.5l9 9M10.5 1.5l-9 9'))),
-    h('main', { class: S.kb?.loading && S.tab !== 'settings' ? 'loading' : '' }, usable ? PAGES[S.tab]() : waitingPage()),
+    h('main', { class: S.section === 'kb' && S.kb?.loading && S.tab !== 'settings' ? 'loading' : '' }, body()),
     h('footer'));
   footer();
   if (mainTop) document.querySelector('main').scrollTop = mainTop;
@@ -72,15 +88,24 @@ function render() {
 
 async function go(tab) {
   if (S.calib) { S.calib = null; await act('calibrate', false, { quiet: true }); }
-  S.tab = tab;
+  if (S.section === 'home') S.htab = tab;
+  else if (S.section === 'mouse') { S.mtab = tab; S.macro.rec = false; } else S.tab = tab;
   S.swapPick = null;
   S.dialog = null;
   liveWanted();
   render();
 }
+async function leave() {
+  if (S.calib) await go('touch');
+  S.macro.rec = false;
+  S.htab = 'menu';
+  enter('home');
+}
 /** La course en direct ne tourne que quand on la regarde. */
-function liveWanted() { act('live', S.tab === 'touch' && !document.hidden, { quiet: true }); }
-document.addEventListener('visibilitychange', liveWanted);
+function liveWanted() { act('live', S.section === 'kb' && S.tab === 'touch' && !document.hidden, { quiet: true }); }
+/** La souris est relue plus souvent quand elle est à l'écran. */
+function watchers() { liveWanted(); act('mouseVisible', S.section !== 'kb' && !document.hidden, { quiet: true }); }
+document.addEventListener('visibilitychange', watchers);
 
 window.aimant.on('state', (kb) => {
   S.kb = kb;
@@ -89,15 +114,22 @@ window.aimant.on('state', (kb) => {
   if (kb) liveWanted();
   render();
 });
-window.aimant.on('status', (s) => { S.status = s; if (!S.kb) render(); });
+window.aimant.on('mouse', (m) => {
+  const same = JSON.stringify(m) === JSON.stringify(S.mouse);
+  S.mouse = m;
+  if (S.section === 'kb') footer();
+  else if (!same || S.saving) render(); // une simple relecture ne ferme pas une liste ouverte
+});
+window.aimant.on('mouseStatus', (x) => { S.mouseStatus = x; });
+window.aimant.on('status', (s) => { S.status = s; if (!S.kb && S.section !== 'mouse') render(); });
 window.aimant.on('settings', (s) => { S.settings = s; render(); });
 window.aimant.on('live', onLive);
-window.aimant.on('update', (u) => { const was = S.update.state; S.update = u; if (S.tab === 'settings' || u.state !== was) render(); });
+window.aimant.on('update', (u) => { const was = S.update.state; S.update = u; if ([S.tab, S.mtab, S.htab].includes('settings') || u.state !== was) render(); });
 window.aimant.on('max', (m) => { S.max = m; render(); });
 
 (async () => {
   const r = (await window.aimant.do('hello')).ok;
-  Object.assign(S, { settings: r.settings, status: r.status, kb: r.state, demo: r.demo, version: r.version, update: r.update });
-  liveWanted();
+  Object.assign(S, { settings: r.settings, status: r.status, kb: r.state, mouse: r.mouse, mouseStatus: r.mouseStatus, demo: r.demo, version: r.version, update: r.update });
+  watchers();
   render();
 })();

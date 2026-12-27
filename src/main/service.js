@@ -55,6 +55,7 @@ class Service extends EventEmitter {
     this.dir = dir;
     this.demo = demo;
     this.hid = hid;
+    this.taken = []; // chemins USB du clavier : le côté souris n'y touche pas
     this.prefs = prefs;
     this.savePrefs = savePrefs;
     this.kb = null;
@@ -102,10 +103,13 @@ class Service extends EventEmitter {
         return;
       }
       const all = await this.hid.devicesAsync();
+      const take = (d) => { this.taken = all.filter((x) => x.vendorId === d.vendorId && x.productId === d.productId).map((x) => x.path); };
+      this.taken = [];
       // Famille SparkLink (RK C61 et cousins) : le C61 d'abord s'il y en a plusieurs.
       const spark = all.filter((d) => d.vendorId === VID && d.usagePage === USAGE_PAGE && d.usage === USAGE);
       const known = spark.find((d) => MODELS[d.productId] || /C61/i.test(d.product || '')) || spark[0];
       if (known) {
+        take(known);
         const t = await HidTransport.open(this.hid, known.path, () => this.#lost());
         await this.#attach(t, known.productId);
         return;
@@ -115,6 +119,7 @@ class Service extends EventEmitter {
       const wired = ry.find((d) => !/2\.4G|dongle|receiver/i.test(d.product || ''));
       if (wired) {
         const events = all.find((d) => d.vendorId === wired.vendorId && d.productId === wired.productId && d.usagePage === royuan.USAGE_PAGE && d.usage === royuan.USAGE_EVENTS);
+        take(wired);
         const t = await FeatureTransport.open(this.hid, wired, events, () => this.#lost());
         await this.#attach(t, wired.productId, new royuan.RoyuanKeyboard(t, { vid: wired.vendorId }));
         return;
@@ -122,6 +127,7 @@ class Service extends EventEmitter {
       // Arbiter Studio Polar 75 PRO.
       const polar = all.find((d) => d.vendorId === arbiter.VID && arbiter.PIDS.includes(d.productId) && d.usagePage === arbiter.USAGE_PAGE && d.usage === arbiter.USAGE);
       if (polar) {
+        take(polar);
         const t = await HidTransport.open(this.hid, polar.path, () => this.#lost());
         await this.#attachArbiter(t, polar.productId);
         return;
@@ -129,6 +135,7 @@ class Service extends EventEmitter {
       // Keychron, ATK, MCHOSE, AULA, SteelSeries.
       const found = !ry.length && this.hid.HID && await findBrand(this.hid, all, () => this.#lost());
       if (found) {
+        take(found.device);
         const kb = new BrandKeyboard(found);
         await this.#attach(kb, found.device.productId, kb);
         return;

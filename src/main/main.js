@@ -3,6 +3,7 @@ const { app, globalShortcut, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, 
 const path = require('node:path');
 const fs = require('node:fs');
 const { Service } = require('./service');
+const { MouseService } = require('./mouse');
 const foreground = require('./foreground');
 const FACTORY = require('./factory');
 const { Updater } = require('./updater');
@@ -17,6 +18,7 @@ let tray = null;
 let quitting = false;
 let calibrating = false;
 let service;
+let mouse;
 let settings;
 const auto = new foreground.AutoProfile();
 let updater;
@@ -25,6 +27,7 @@ const DEFAULTS = {
   v: 2, lang: null, legends: 'azerty', tray: true, minToTray: false, autostart: true, trayHintSeen: false,
   enabled: [true, true, true, true], swap: null, swapOrig: [], neverSleep: false, reopenHidden: false,
   autoSwitch: true, names: ['', '', '', ''], rules: [],
+  mouse: null, mouseDpi: {}, macros: [],
 };
 const settingsFile = () => path.join(app.getPath('userData'), 'reglages.json');
 
@@ -89,7 +92,7 @@ function openWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('close', () => { if (!quitting && settings.tray) hintTray(); });
-  win.on('closed', () => { win = null; service.setLive(false);
+  win.on('closed', () => { win = null; service.setLive(false); mouse?.setVisible(false);
     if (calibrating) ACTIONS.calibrate(false).catch(() => {});
     if (!settings.tray) app.quit(); });
 }
@@ -101,8 +104,8 @@ function hintTray() {
 }
 
 const TEXT = {
-  fr: { open: 'Ouvrir Aimant', quit: 'Quitter', profile: 'Profil', hint: "Aimant reste ici pour changer de profil quand tu lances un jeu. Clic droit pour quitter." },
-  en: { open: 'Open Aimant', quit: 'Quit', profile: 'Profile', hint: 'Aimant stays here to switch profiles when you start a game. Right-click to quit.' },
+  fr: { mouse: 'Souris', open: 'Ouvrir Aimant', quit: 'Quitter', profile: 'Profil', hint: "Aimant reste ici pour changer de profil quand tu lances un jeu. Clic droit pour quitter." },
+  en: { mouse: 'Mouse', open: 'Open Aimant', quit: 'Quit', profile: 'Profile', hint: 'Aimant stays here to switch profiles when you start a game. Right-click to quit.' },
 };
 const T = (k) => TEXT[settings.lang === 'fr' ? 'fr' : 'en'][k];
 
@@ -113,7 +116,8 @@ function buildTray() {
     tray.on('click', openWindow);
   }
   const active = service?.state?.profile;
-  tray.setToolTip(active === undefined ? 'Aimant' : `Aimant : ${settings.names[active] || `${T('profile')} ${active + 1}`}`);
+  const power = mouse?.view()?.battery;
+  tray.setToolTip(['Aimant', active !== undefined && (settings.names[active] || `${T('profile')} ${active + 1}`), power && `${T('mouse')} ${power.percent} %`].filter(Boolean).join(' · '));
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: T('open'), click: openWindow },
     { type: 'separator' },
@@ -213,6 +217,9 @@ const ACTIONS = {
   close: () => win.close(),
   calibrate: (on) => { calibrating = !!on; return change((k) => k.calibrate(calibrating)); },
   live: (on) => service.setLive(!!on),
+  mouse: ({ name, arg }) => mouse.set(name, arg),
+  mouseVisible: (on) => mouse.setVisible(!!on),
+  mouseChoose: (id) => mouse.choose(String(id)),
   original: () => service.importFrom(service.originalPath(service.state.profile)),
   async export() {
     const r = await dialog.showSaveDialog(win, { defaultPath: `${service.state.model || 'C61'}-profil-${service.state.profile + 1}.json`, filters: [{ name: 'Aimant', extensions: ['json'] }] });
@@ -234,10 +241,10 @@ const ACTIONS = {
   checkUpdate: () => updater.check(),
   installUpdate: () => updater.install(),
   openRepo: () => shell.openExternal(require('../../package.json').homepage),
-  diagnostic: () => service.diagnostic(),
+  diagnostic: async () => { const d = await service.diagnostic(); return { ...d, mouse: mouse.diagnostic() }; },
   windowsLanguage: () => shell.openExternal('ms-settings:regionlanguage'),
   settings: (patch) => saveSettings(Object.fromEntries(Object.entries(patch).filter(([k]) => k in DEFAULTS))),
-  hello: () => ({ settings, status: service.status, state: service.state && { ...service.view(), loading: service.stale }, demo: !!DEMO, version: app.getVersion(), update: updater.status }),
+  hello: () => ({ settings, status: service.status, state: service.state && { ...service.view(), loading: service.stale }, mouse: mouse.view(), mouseStatus: mouse.status, demo: !!DEMO, version: app.getVersion(), update: updater.status }),
 };
 
 ipcMain.handle('do', async (e, name, arg) => {
@@ -265,6 +272,11 @@ if (!DEMO && !app.requestSingleInstanceLock()) {
     service.on('status', (s) => send('status', s));
     service.on('state', (s) => { send('state', s); buildTray(); });
     service.on('live', (t) => send('live', t));
+    mouse = new MouseService({ dir: app.getPath('userData'), demo: !!DEMO, hid, prefs: () => settings, savePrefs: saveSettings, busy: () => service.taken });
+    mouse.on('status', (s) => send('mouseStatus', s));
+    mouse.on('state', (s) => { send('mouse', s); buildTray(); });
+    // Le clavier d'abord : la souris ne touche pas à ce qu'il a pris.
+    if (!hidError || DEMO) setTimeout(() => mouse.start(), DEMO ? 0 : 1500);
     if (hidError && !DEMO) service.status = { state: 'error', message: hidError.message };
     else service.start();
     buildTray();

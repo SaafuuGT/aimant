@@ -2,7 +2,7 @@
 
 **by saafuu**
 
-Application Windows pour régler un clavier magnétique : pression touche par touche, Rapid Trigger, couleurs, touches et profils par jeu. Sans compte, sans pub, en français et en anglais.
+Application Windows pour régler son clavier magnétique et sa souris. Clavier : pression touche par touche, Rapid Trigger, couleurs, touches et profils par jeu. Souris : DPI, polling rate, boutons, macros, lumières, veille et batterie. Sans compte, sans pub, en français et en anglais.
 
 ### [Télécharger Aimant pour Windows](https://github.com/SaafuuGT/aimant/releases/latest/download/Aimant-Installation.exe)
 
@@ -14,16 +14,32 @@ Windows affiche un avertissement au premier lancement, car l'installeur n'est pa
 | --- | --- | --- |
 | Royal Kludge C61 et claviers SparkLink | tout | essayé sur un C61 français |
 | MonsGeek magnétiques, Akko et marques sur puce RY5088 | pression, Rapid Trigger, couleurs, touches, profils | lecture essayée sur un FUN60 MAX, le reste sur clavier simulé |
-| Arbiter Studio Polar 75 PRO | pression, Rapid Trigger, couleurs, touches, Super Tap, 3 profils | pas encore essayé sur un vrai clavier |
+| Arbiter Studio Polar 75 PRO | pression, Rapid Trigger, couleurs, touches, Super Tap, 3 profils. Il n'envoie pas la profondeur : le direct montre le déclenchement, pas les millimètres | lecture essayée sur un vrai clavier |
 | Keychron, ATK, MCHOSE, AULA, SteelSeries (certains modèles) | pression, Rapid Trigger | pas encore essayé |
 
 **MonsGeek reconnus**, branchés en USB : FUN60 (MAX, PRO, Ultra, TMR, ISO, JP), FUN68 et FUN68 ISO, FUN75, FUN87 HE, M1 V5 HE et TMR, M2 V5, M3 V5, Shine68, Verve68 et Verve68T. Pas pris en charge : les modèles sans interrupteurs magnétiques (M1W, M3W, M5W, M7W…), le M1W HE et le MG75S HE, dont la puce est différente.
 
-À la première lecture, Aimant garde une copie de chaque profil : « Profils », puis « Revenir à la première sauvegarde ». Chaque réglage envoyé est relu.
+## Souris
+
+Aimant montre seulement ce que ta souris sait faire :
+
+- DPI : quatre profils, ou plus si la souris en a plus
+- polling rate, ripple control, angle snapping, motion sync, hauteur de décrochage, anti-rebond
+- Rapid Trigger des clics, sur les souris à clics magnétiques
+- boutons et macros, lumières, mise en veille, extinction des LED
+- batterie, aussi visible près de l'horloge
+
+Marques reconnues, selon les modèles : Logitech, Razer, ATK, VGN, VXE, Pulsar, SteelSeries, Corsair, Glorious, Lamzu, WLmouse, Attack Shark, Endgame Gear et d'autres. **Aucune n'a encore été essayée sur une vraie souris** : les essais se font sur des souris simulées.
+
+Ferme G HUB, Synapse ou le logiciel du fabricant avant de régler la souris. Certains jeux en ligne interdisent les macros.
+
+## Bon à savoir
+
+À la première lecture, Aimant garde une copie de chaque profil du clavier : « Profils », puis « Revenir à la première sauvegarde ». Chaque réglage envoyé est relu.
 
 Ferme le site de réglage du fabricant avant d'utiliser Aimant : les deux se gênent.
 
-Un problème, ou un clavier essayé avec succès ? [Ouvre une issue](https://github.com/SaafuuGT/aimant/issues) avec le modèle et l'identifiant USB.
+Un problème, ou un appareil essayé avec succès ? [Ouvre une issue](https://github.com/SaafuuGT/aimant/issues) avec le modèle et le texte de « Copier le diagnostic ».
 
 ## Développer
 
@@ -46,11 +62,13 @@ Chaque push sur `main` lance les tests, fabrique l'installeur et publie une vers
 | `src/main/royuan.js` | claviers RongYuan |
 | `src/main/arbiter.js` | Polar 75 PRO |
 | `src/main/brands.js` | autres marques |
+| `src/main/mouse.js`, `mouse-view.js` | souris : connexion, réglages |
+| `src/main/hidgroup.js` | regroupe les morceaux d'une même souris sous Windows |
 | `src/main/updater.js` | mises à jour |
 | `src/renderer/` | interface |
 
 ## Licence
 
-[AGPL-3.0-or-later](LICENSE). Projet non officiel, sans lien avec les fabricants des claviers.
+[AGPL-3.0-or-later](LICENSE). Projet non officiel, sans lien avec les fabricants des claviers et des souris.
 
-Aimant s'appuie sur [@openmouse/keyboard-protocol](https://github.com/OpenMouse-Project/keyboard-protocol) (AGPL), [monsgeek-akko-linux](https://github.com/echtzeit-solutions/monsgeek-akko-linux) (GPL-3.0), [@sparklinkplayjoy/protocol-keyboard](https://www.npmjs.com/package/@sparklinkplayjoy/protocol-keyboard) (MIT) et la police [Archivo](https://github.com/Omnibus-Type/Archivo) (OFL).
+Aimant s'appuie sur [@openmouse/protocol](https://www.npmjs.com/package/@openmouse/protocol) et [@openmouse/keyboard-protocol](https://github.com/OpenMouse-Project/keyboard-protocol) (AGPL), [monsgeek-akko-linux](https://github.com/echtzeit-solutions/monsgeek-akko-linux) (GPL-3.0), [@sparklinkplayjoy/protocol-keyboard](https://www.npmjs.com/package/@sparklinkplayjoy/protocol-keyboard) (MIT) et la police [Archivo](https://github.com/Omnibus-Type/Archivo) (OFL).

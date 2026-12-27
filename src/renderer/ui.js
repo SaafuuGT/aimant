@@ -1,6 +1,7 @@
 'use strict';
 /* Petites briques d'interface. */
 const S = {
+  section: 'home', mouse: null, mouseStatus: { state: 'search' }, mtab: 'perf', htab: 'menu', zone: 0, macro: { button: null, name: '', mode: 'once', steps: [], rec: false, fast: false },
   settings: null, status: { state: 'search' }, kb: null, demo: false, version: '',
   tab: 'touch', sel: new Set(), layer: 0, key: null, edit: null, palette: 'letters',
   color: [255, 90, 79], color2: [76, 155, 255], tool: 'paint', draft: null, live: {}, focus: 26,
@@ -38,6 +39,14 @@ function h(tag, props = {}, ...kids) {
 }
 
 const ERRORS = {
+  nomouse: ['La souris est débranchée ou endormie. Bouge-la, puis réessaie.', 'The mouse is unplugged or asleep. Move it, then try again.'],
+  mousekept: ['La souris n’a pas gardé ce réglage. L’écran montre ses vraies valeurs.', 'The mouse did not keep this setting. The screen shows its real values.'],
+  mouserefused: ['La souris a refusé ce réglage. Ferme le logiciel du fabricant (G HUB, Synapse…), puis réessaie.', 'The mouse refused this setting. Close the maker’s software (G HUB, Synapse…), then try again.'],
+  leftclick: ['Il faut garder un clic gauche. Mets-le d’abord sur un autre bouton.', 'One left click has to stay. Put it on another button first.'],
+  macrosteps: ['Macro vide ou incomplète. Enregistre au moins une touche, appuyée puis relâchée (70 étapes au plus).', 'Empty or incomplete macro. Record at least one key, pressed then released (70 steps at most).'],
+  macroover: ['Cette souris joue une touche à la fois. Relâche chaque touche avant la suivante (Ctrl, Maj, Alt et Win peuvent rester enfoncées).', 'This mouse plays one key at a time. Release each key before the next one (Ctrl, Shift, Alt and Win may stay down).'],
+  macromods: ['Les macros de cette souris n’acceptent pas Ctrl, Maj, Alt ni Win.', 'Macros on this mouse do not accept Ctrl, Shift, Alt or Win.'],
+  macroslot: ['Ce bouton n’a pas de place pour une macro sur cette souris.', 'This button has no macro slot on this mouse.'],
   nokb: ['Le clavier est débranché. Rebranche-le pour continuer.', 'The keyboard is unplugged. Plug it back in to continue.'],
   fnkey: ['La touche Fn garde sa fonction, sinon tu perdrais les couches Fn.', 'The Fn key keeps its function, otherwise you would lose the Fn layers.'],
   swapkey: ['Cette touche sert à changer de profil. Retire-la d’abord dans la page Profils.', 'This key switches profiles. Remove it first on the Profiles page.'],
