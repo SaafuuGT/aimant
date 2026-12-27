@@ -29,10 +29,10 @@ test('MonsGeek : lecture du FUN60 MAX', async () => {
 });
 
 test('MonsGeek : un clavier lent est lu juste, à son rythme', async () => {
-  const sim = new RoyuanSim({ lag: 12 });
-  const kb = new RoyuanKeyboard(sim, { vid: 0x3151, gap: 5, settle: 0, pace: 0 });
+  const sim = new RoyuanSim({ lag: 30 });
+  const kb = new RoyuanKeyboard(sim, { vid: 0x3151, gap: 10, settle: 0, pace: 0 });
   const s = await kb.readState(1);
-  assert.ok(kb.gap >= 12);
+  assert.ok(kb.gap > 10); // Windows arrondit les attentes à 15,6 ms : pas de valeur exacte
   const { kb: k2, s: s2 } = await open();
   assert.deepEqual(kb.view(s).keys, k2.view(s2).keys);
 });
