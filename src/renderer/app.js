@@ -44,10 +44,11 @@ function render() {
   section = null;
   document.getElementById('app').replaceChildren(
     h('header', {},
-      h('span', { class: 'brand' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, h('i'), h('i')), 'Aimant'),
+      h('span', { class: 'brand' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, h('i'), h('i')), 'Aimant', h('small', {}, 'by saafuu')),
       h('nav', { role: 'tablist' }, TABS.filter(([id]) => !hidden[id]).map(([id, name]) => h('button', { type: 'button', role: 'tab', 'data-fid': `tab:${id}`, 'aria-selected': String(S.tab === id), onclick: () => go(id) }, pick(name)))),
       h('span', { class: 'grow drag' }),
-      S.kb && !caps().noProfiles && h('label', { class: 'prof' }, L('Profil actif', 'Active profile'), h('select', { 'data-fid': 'prof', onchange: (e) => act('profile', +e.target.value) }, [0, 1, 2, 3].filter((n) => S.settings.enabled[n] || n === S.kb.profile).map((n) => h('option', { value: n, selected: n === S.kb.profile }, profileName(n))))),
+      S.update.state === 'ready' && h('button', { type: 'button', class: 'main update', title: L(`Installer la version ${S.update.version} et relancer Aimant`, `Install version ${S.update.version} and restart Aimant`), onclick: () => act('installUpdate', null, { quiet: true }) }, L('Mettre à jour', 'Update')),
+      S.kb && !caps().noProfiles && h('label', { class: 'prof' }, L('Profil actif', 'Active profile'), h('select', { 'data-fid': 'prof', onchange: (e) => act('profile', +e.target.value) }, slots().filter((n) => S.settings.enabled[n] || n === S.kb.profile).map((n) => h('option', { value: n, selected: n === S.kb.profile }, profileName(n))))),
       h('div', { class: 'win' },
         winBtn('minimize', L('Réduire', 'Minimize'), 'M1 6h10'),
         winBtn('maximize', S.max ? L('Restaurer', 'Restore') : L('Agrandir', 'Maximize'), S.max ? 'M1.5 3.5h7v7h-7zM3.5 3.5v-2h7v7h-2' : 'M1.5 1.5h9v9h-9z'),
@@ -82,11 +83,12 @@ window.aimant.on('state', (kb) => {
 window.aimant.on('status', (s) => { S.status = s; if (!S.kb) render(); });
 window.aimant.on('settings', (s) => { S.settings = s; render(); });
 window.aimant.on('live', onLive);
+window.aimant.on('update', (u) => { const was = S.update.state; S.update = u; if (S.tab === 'settings' || u.state !== was) render(); });
 window.aimant.on('max', (m) => { S.max = m; render(); });
 
 (async () => {
   const r = (await window.aimant.do('hello')).ok;
-  Object.assign(S, { settings: r.settings, status: r.status, kb: r.state, demo: r.demo, version: r.version });
+  Object.assign(S, { settings: r.settings, status: r.status, kb: r.state, demo: r.demo, version: r.version, update: r.update });
   liveWanted();
   render();
 })();

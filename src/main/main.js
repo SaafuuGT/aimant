@@ -5,9 +5,10 @@ const fs = require('node:fs');
 const { Service } = require('./service');
 const foreground = require('./foreground');
 const FACTORY = require('./factory');
+const { Updater } = require('./updater');
 const { fromViewLight } = require('./royuan');
 
-const DEMO = process.argv.includes('--demo');
+const DEMO = process.argv.includes('--demo=polar') ? 'polar' : process.argv.includes('--demo');
 const HIDDEN = process.argv.includes('--hidden');
 if (DEMO) app.setPath('userData', path.join(app.getPath('appData'), 'Aimant-demo'));
 
@@ -18,10 +19,11 @@ let calibrating = false;
 let service;
 let settings;
 const auto = new foreground.AutoProfile();
+let updater;
 
 const DEFAULTS = {
   v: 2, lang: null, legends: 'azerty', tray: true, minToTray: false, autostart: true, trayHintSeen: false,
-  enabled: [true, true, true, true], swap: null, swapOrig: [], neverSleep: false,
+  enabled: [true, true, true, true], swap: null, swapOrig: [], neverSleep: false, reopenHidden: false,
   autoSwitch: true, names: ['', '', '', ''], rules: [],
 };
 const settingsFile = () => path.join(app.getPath('userData'), 'reglages.json');
@@ -48,6 +50,25 @@ function saveSettings(patch) {
   send('settings', settings);
   if ('autostart' in patch) applyAutostart();
   buildTray();
+}
+
+/** Mise à jour discrète : seulement sans fenêtre ouverte, et pas pendant un jeu réglé dans Aimant. */
+function quiet() {
+  if (win) return false;
+  try {
+    const now = foreground.current();
+    return !settings.rules.some((r) => r.exe.toLowerCase() === now?.exe);
+  } catch { return true; }
+}
+
+function startUpdater() {
+  // La version installée seulement : ni la démo, ni « npm start ».
+  const lib = app.isPackaged && !DEMO ? require('electron-updater').autoUpdater : null;
+  updater = new Updater({
+    lib, canInstall: quiet, onChange: (s) => send('update', s),
+    beforeInstall: (shown) => { quitting = true; saveSettings({ reopenHidden: !shown }); },
+  });
+  updater.start();
 }
 
 const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
@@ -96,7 +117,7 @@ function buildTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: T('open'), click: openWindow },
     { type: 'separator' },
-    ...[0, 1, 2, 3].filter((n) => settings.enabled[n] || n === active).map((n) => ({
+    ...[0, 1, 2, 3].slice(0, service?.slots ?? 4).filter((n) => settings.enabled[n] || n === active).map((n) => ({
       label: settings.names[n] || `${T('profile')} ${n + 1}`, type: 'radio', checked: n === active, enabled: active !== undefined,
       click: () => service.profile(n).catch(() => {}),
     })),
@@ -130,8 +151,8 @@ function watchForeground() {
     // Un même programme doit rester devant deux lectures de suite (Alt+Tab rapide).
     const id = now?.self ? 'self' : now?.exe;
     if (id !== lastExe) { lastExe = id; return; }
-    const target = auto.decide(now, settings.rules.filter((r) => settings.enabled[r.profile]), service.state.profile);
-    if (target !== null && settings.enabled[target]) service.profile(target).catch(() => {});
+    const target = auto.decide(now, settings.rules.filter((r) => settings.enabled[r.profile] && r.profile < service.slots), service.state.profile);
+    if (target !== null && target < service.slots && settings.enabled[target]) service.profile(target).catch(() => {});
   }, 250);
 }
 
@@ -168,7 +189,7 @@ const ACTIONS = {
   }),
   adv: ({ code, adv }) => change((k, s) => { notSwap(code, 0); if (adv.type === 'socd') notSwap(adv.keys[1], 0); return k.setAdv(s, code, adv); }),
   clearAdv: (code) => change((k, s) => k.clearAdv(s, code)),
-  profile: (n) => service.profile(int(n, 3)),
+  profile: (n) => service.profile(int(n, service.slots - 1)),
   os: (os) => change((k, s) => k.setOs(s, os)),
   rate: (i) => service.reboot((k) => k.setRate(int(i, 6))),
   factory: () => { saveSettings({ swapOrig: [] }); return service.reboot((k) => k.factoryReset()); },
@@ -210,10 +231,13 @@ const ACTIONS = {
     return r.canceled ? null : path.win32.basename(r.filePaths[0]).toLowerCase();
   },
   openApps: () => foreground.openApps(),
+  checkUpdate: () => updater.check(),
+  installUpdate: () => updater.install(),
+  openRepo: () => shell.openExternal(require('../../package.json').homepage),
   diagnostic: () => service.diagnostic(),
   windowsLanguage: () => shell.openExternal('ms-settings:regionlanguage'),
   settings: (patch) => saveSettings(Object.fromEntries(Object.entries(patch).filter(([k]) => k in DEFAULTS))),
-  hello: () => ({ settings, status: service.status, state: service.state && { ...service.view(), loading: service.stale }, demo: DEMO, version: app.getVersion() }),
+  hello: () => ({ settings, status: service.status, state: service.state && { ...service.view(), loading: service.stale }, demo: !!DEMO, version: app.getVersion(), update: updater.status }),
 };
 
 ipcMain.handle('do', async (e, name, arg) => {
@@ -246,8 +270,11 @@ if (!DEMO && !app.requestSingleInstanceLock()) {
     buildTray();
     watchForeground();
     listenSwap();
-    // Au démarrage du PC : pas de fenêtre, sauf si l'icône près de l'horloge est désactivée.
-    if (!HIDDEN) openWindow();
+    startUpdater();
+    // Au démarrage du PC ou après une mise à jour discrète : pas de fenêtre, sauf si l'icône près de l'horloge est désactivée.
+    const hidden = HIDDEN || settings.reopenHidden;
+    if (settings.reopenHidden) saveSettings({ reopenHidden: false });
+    if (!hidden) openWindow();
     else if (!settings.tray) { openWindow(); win.minimize(); }
   });
 }

@@ -121,6 +121,7 @@ function fullLayout(keys) {
 
 /** Position de chaque touche, en largeurs de touche (15 × 5 sur un 60 %). */
 function layoutOf(keys) {
+  if (keys.length && keys.every((k) => k.at)) return keys.map((k) => ({ code: k.code, ...k.at })); // position donnée par le pilote
   if (keys.some((k) => (k.code >= 58 && k.code <= 99) && k.code !== 73)) return fullLayout(keys);
   const has = (c) => keys.some((k) => k.code === c);
   const iso = has(100);

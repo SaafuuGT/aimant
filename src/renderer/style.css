@@ -40,6 +40,8 @@ select { cursor: pointer; }
 header { display: flex; align-items: center; padding-left: 16px; border-bottom: 1px solid var(--creux); -webkit-app-region: drag; }
 header > nav, header label, .win { -webkit-app-region: no-drag; }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-stretch: 118%; font-size: 16px; margin-right: 26px; }
+.brand small { font-size: 12px; font-weight: 450; font-stretch: 100%; position: relative; top: 2px; margin-left: -3px; }
+header .update { -webkit-app-region: no-drag; min-height: 28px; padding: 3px 12px; margin-right: 14px; }
 .mark { display: grid; width: 11px; height: 20px; border-radius: 2px; overflow: hidden; }
 .mark i:first-child, .magnet i:first-child { background: var(--nord); }
 .mark i:last-child, .magnet i:last-child { background: var(--sud); }

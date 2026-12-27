@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Keyboard, view, advanced, SWAP_KEY, MODELS, VID, USAGE_PAGE, USAGE } = require('./protocol');
 const royuan = require('./royuan');
+const arbiter = require('./arbiter');
 const { BrandKeyboard, findBrand } = require('./brands');
 
 const SEARCH_MS = 2500;
@@ -85,6 +86,11 @@ class Service extends EventEmitter {
     if (this.kb || this.stopped) return;
     try {
       if (this.demo) {
+        if (this.demo === 'polar') {
+          const { ArbiterSim } = require('./arbiter-sim');
+          await this.#attachArbiter(new ArbiterSim(), 0xa001);
+          return;
+        }
         const { SimTransport } = require('./sim');
         await this.#attach(new SimTransport({ animate: true }), 5658);
         return;
@@ -107,6 +113,13 @@ class Service extends EventEmitter {
         await this.#attach(t, wired.productId, new royuan.RoyuanKeyboard(t, { vid: wired.vendorId }));
         return;
       }
+      // Arbiter Studio Polar 75 PRO.
+      const polar = all.find((d) => d.vendorId === arbiter.VID && arbiter.PIDS.includes(d.productId) && d.usagePage === arbiter.USAGE_PAGE && d.usage === arbiter.USAGE);
+      if (polar) {
+        const t = await HidTransport.open(this.hid, polar.path, () => this.#lost());
+        await this.#attachArbiter(t, polar.productId);
+        return;
+      }
       // Keychron, ATK, MCHOSE, AULA, SteelSeries.
       const found = !ry.length && this.hid.HID && await findBrand(this.hid, all, () => this.#lost());
       if (found) {
@@ -122,6 +135,35 @@ class Service extends EventEmitter {
     }
     this.timer = setTimeout(() => this.#search(), SEARCH_MS);
   }
+
+  #attachArbiter(transport, pid) {
+    return this.#attach(transport, pid, new arbiter.ArbiterKeyboard(transport, {
+      start: this.prefs().polarProfile ?? 0, onProfile: (n) => this.#changedOnKeyboard(n),
+    }));
+  }
+
+  /** L'utilisateur a changé de profil sur le clavier lui-même. */
+  #changedOnKeyboard(n) {
+    this.#queue(() => {
+      const s = this.state;
+      if (!s || s.profile === n) return;
+      if (!this.stale) this.cache.set(s.profile, this.#content(s));
+      this.state = { ...s, profile: n, ...this.cache.get(n) };
+      this.stale = !this.cache.has(n);
+      this.target = n;
+      this.#selected(n);
+      this.#publish();
+    }).then(() => this.stale && this.change(() => {})).catch((e) => this.emit('warn', e.message));
+  }
+
+  /** Ce clavier ne sait pas dire quel profil est actif : on retient le dernier. */
+  #selected(n) { if (this.state?.family === 'arbiter' && this.prefs().polarProfile !== n) this.savePrefs({ polarProfile: n }); }
+
+  /** Ce qu'un profil contient, à garder en mémoire quand on le quitte. */
+  #content(s) { return { global: s.global, light: s.light, keys: s.keys, ...('pair' in s ? { pair: s.pair } : {}) }; }
+
+  /** Nombre de profils du clavier branché. */
+  get slots() { return this.state ? this.view().caps?.profiles ?? 4 : 4; }
 
   async #attach(transport, pid, driver) {
     // Un modèle inconnu est relu à chaque tour : on ne fait pas clignoter l'écran.
@@ -216,10 +258,11 @@ class Service extends EventEmitter {
     if (s.profile === n) return;
     await this.#flush();
     await this.kb.selectProfile(n);
-    if (!this.stale) this.cache.set(s.profile, { global: s.global, light: s.light, keys: s.keys });
+    if (!this.stale) this.cache.set(s.profile, this.#content(s));
     const known = this.cache.get(n);
     this.state = { ...s, profile: n, ...known };
     this.stale = !known;
+    this.#selected(n);
   }
 
   /** Lit le contenu du profil actif s'il est encore inconnu. */
@@ -255,7 +298,7 @@ class Service extends EventEmitter {
   /** Profil suivant parmi ceux qui sont activés. */
   next() {
     if (!this.state) return null;
-    const on = [0, 1, 2, 3].filter((n) => this.prefs().enabled?.[n] !== false);
+    const on = [0, 1, 2, 3].slice(0, this.slots).filter((n) => this.prefs().enabled?.[n] !== false);
     const from = this.target ?? this.state.profile;
     const to = on.find((n) => n > from) ?? on[0];
     return to === undefined || to === from ? null : this.profile(to);
@@ -291,7 +334,7 @@ class Service extends EventEmitter {
       const home = this.state.profile;
       const { enabled = [] } = this.prefs();
       try {
-        for (const n of [home, ...[0, 1, 2, 3].filter((x) => x !== home && enabled[x] !== false)]) {
+        for (const n of [home, ...[0, 1, 2, 3].slice(0, this.slots).filter((x) => x !== home && enabled[x] !== false)]) {
           await this.#select(n);
           await this.#load();
           await this.#ensure();

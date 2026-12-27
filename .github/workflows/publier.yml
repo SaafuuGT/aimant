@@ -1,0 +1,43 @@
+name: Publier
+
+# Chaque push sur main : tests, installeur Windows, nouvelle version pour tout le monde.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', LICENSE, .gitignore]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publier
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Numéro de version (1.4.<numéro du build>)
+        run: |
+          base=$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')")
+          npm version "$base.$GITHUB_RUN_NUMBER" --no-git-tag-version --allow-same-version
+          echo "VERSION=$base.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+      - run: npm run dist
+      - name: Publier la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # gh envoie tous les fichiers avant de rendre la version visible.
+        run: |
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Aimant $VERSION" --generate-notes \
+            dist/Aimant-Installation.exe dist/Aimant-Installation.exe.blockmap dist/latest.yml

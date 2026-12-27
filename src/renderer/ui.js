@@ -4,13 +4,15 @@ const S = {
   settings: null, status: { state: 'search' }, kb: null, demo: false, version: '',
   tab: 'touch', sel: new Set(), layer: 0, key: null, edit: null, palette: 'letters',
   color: [255, 90, 79], color2: [76, 155, 255], tool: 'paint', draft: null, live: {}, focus: 26,
-  calib: null, swapPick: null, max: false, dialog: null, apps: null, diag: null, saving: 0, savedAt: 0,
+  calib: null, swapPick: null, max: false, update: { state: 'off' }, dialog: null, apps: null, diag: null, saving: 0, savedAt: 0,
 };
 const L = (fr, en) => (S.settings?.lang === 'en' ? en : fr);
 const pick = (pair) => L(pair[0], pair[1]);
 const SWAP = 115; // F24, envoyée par la touche de changement de profil
 /** Ce que le clavier branché ne sait pas faire, et ses effets. Vide pour un C61. */
 const caps = () => S.kb?.caps || {};
+/** Numéros des profils de ce clavier (trois ou quatre). */
+const slots = () => [0, 1, 2, 3].slice(0, caps().profiles ?? 4);
 const nameOf = (code, short) => (code === SWAP && S.settings.swap) ? (short ? L('Profil', 'Profile') : L('Profil suivant', 'Next profile')) : keyName(code, S.settings.lang, S.settings.legends, short);
 const mm = (um) => (um / 1000).toLocaleString(S.settings.lang === 'fr' ? 'fr-FR' : 'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const rgbCss = (c) => `rgb(${c.join(',')})`;

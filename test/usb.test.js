@@ -45,12 +45,12 @@ test('branchement, débranchement, rebranchement', async () => {
   await s.stop();
 });
 
-test('un autre clavier SparkLink n’est jamais ouvert', async () => {
-  const hid = fakeHid([dev({ productId: 5638, product: 'RK-C84' })]);
+test('un cousin SparkLink du C61 est reconnu, une interface inconnue reste fermée', async () => {
+  const hid = fakeHid([dev({ vendorId: 0x1234, path: 'autre' }), dev({ productId: 5638, product: 'RK-C84' })]);
   const s = new Service({ dir: dir(), hid });
-  const st = until(s, 'status', (x) => x.state === 'unsupported');
+  const ready = until(s, 'state', Boolean);
   s.start();
-  assert.equal((await st).pid, 5638);
-  assert.equal(hid.opened.length, 0);
+  await ready;
+  assert.deepEqual(hid.opened.map((d) => d.path), ['bon']);
   await s.stop();
 });

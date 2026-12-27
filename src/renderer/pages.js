@@ -81,8 +81,9 @@ function touchPage() {
         help: v.mode === 'global' && many ? L('Le modifier donne un réglage propre à la sélection.', 'Changing it gives the selection its own setting.') : L('Profondeur à laquelle la touche s’active. Plus c’est court, plus c’est sensible.', 'Depth at which the key registers. Shorter is more sensitive.'),
         oninput: (x) => section.set({ act: x }), oncommit: setAct,
       }),
-      v.rapid && distance({ id: 'rtp', tone: 'north', label: L('Réactivation en appuyant', 'Re-press distance'), value: v.rtPress, min: step, max: 2000, step, help: L('Descente nécessaire pour réactiver la touche.', 'Downward movement that fires the key again.'), oninput: (x) => section.set({ rtPress: x }), oncommit: (x) => write({ rtPress: x }) }),
-      v.rapid && distance({ id: 'rtr', tone: 'south', label: L('Relâchement en remontant', 'Release distance'), value: v.rtRelease, min: step, max: 2000, step, help: L('Remontée nécessaire pour la relâcher. Sous 0,10 mm, des doubles frappes sont possibles.', 'Upward movement that releases it. Below 0.10 mm, double presses can happen.'), oninput: (x) => section.set({ rtRelease: x }), oncommit: (x) => write({ rtRelease: x }) }),
+      v.rapid && caps().oneRt ? distance({ id: 'rt', tone: 'south', label: 'Rapid Trigger', value: v.rtRelease, min: step, max: caps().oneRt, step, help: L('Mouvement nécessaire pour relâcher la touche, puis pour la réactiver.', 'Movement needed to release the key, then to fire it again.'), oninput: (x) => section.set({ rtPress: x, rtRelease: x }), oncommit: (x) => write({ rtRelease: x }) }) : null,
+      v.rapid && !caps().oneRt && distance({ id: 'rtp', tone: 'north', label: L('Réactivation en appuyant', 'Re-press distance'), value: v.rtPress, min: step, max: 2000, step, help: L('Descente nécessaire pour réactiver la touche.', 'Downward movement that fires the key again.'), oninput: (x) => section.set({ rtPress: x }), oncommit: (x) => write({ rtPress: x }) }),
+      v.rapid && !caps().oneRt && distance({ id: 'rtr', tone: 'south', label: L('Relâchement en remontant', 'Release distance'), value: v.rtRelease, min: step, max: 2000, step, help: L('Remontée nécessaire pour la relâcher. Sous 0,10 mm, des doubles frappes sont possibles.', 'Upward movement that releases it. Below 0.10 mm, double presses can happen.'), oninput: (x) => section.set({ rtRelease: x }), oncommit: (x) => write({ rtRelease: x }) }),
       many && !caps().noDeadTop ? distance({ id: 'dp', label: L('Zone morte en haut', 'Top dead zone'), value: v.deadPress, min: 0, max: 1000, step, help: L('Évite les activations quand le doigt frôle la touche.', 'Avoids presses when a finger brushes the key.'), oninput: (x) => section.set({ deadPress: x }), oncommit: (x) => write({ deadPress: x }) }) : null,
       many && !caps().noDeadBottom ? distance({ id: 'dr', label: L('Zone morte en bas', 'Bottom dead zone'), value: v.deadRelease, min: 0, max: 1000, step, help: L('Ignore les petits rebonds quand la touche est au fond.', 'Ignores small bounces when the key is bottomed out.'), oninput: (x) => section.set({ deadRelease: x }), oncommit: (x) => write({ deadRelease: x }) }) : null),
     h('div', { class: 'row presets' }, h('span', { class: 'hint' }, many ? L('Appliquer à la sélection', 'Apply to selection') : L('Appliquer à tout le clavier', 'Apply to the whole keyboard')),
@@ -152,9 +153,11 @@ function lightPage() {
   const fixedMode = caps().fixedMode ?? 0;
   const fixed = l.on && l.mode === fixedMode;
   const places = layoutOf(S.kb.keys);
-  const color = fixed ? l.colors[l.index] : S.color;
+  // Certains effets suivent aussi une couleur choisie.
+  const tinted = fixed || (l.on && !!caps().colored?.includes(l.mode));
+  const color = tinted ? l.colors[l.index] : S.color;
   const setColor = (c) => {
-    if (fixed) set({ colors: l.colors.map((x, i) => (i === l.index ? c : x)) });
+    if (tinted) set({ colors: l.colors.map((x, i) => (i === l.index ? c : x)) });
     else { S.color = c; render(); }
   };
   const width = Math.max(...places.map((p) => p.x + p.w));
@@ -178,8 +181,8 @@ function lightPage() {
     onpaintend: (codes) => { if (S.picked) { S.picked = false; render(); return; } if (codes.length) act('paint', codes.map((c) => [c, S.color])); },
   });
 
-  const colorPanel = (custom || fixed) && h('div', { class: 'colors' },
-    h('h2', {}, fixed ? L('Couleur du clavier', 'Keyboard color') : L('Pinceau', 'Brush')),
+  const colorPanel = (custom || tinted) && h('div', { class: 'colors' },
+    h('h2', {}, fixed ? L('Couleur du clavier', 'Keyboard color') : tinted ? L('Couleur de l’effet', 'Effect color') : L('Pinceau', 'Brush')),
     h('div', { class: 'row' },
       h('input', { type: 'color', value: toHex(color), 'aria-label': L('Couleur', 'Color'), 'data-fid': 'color', onchange: (e) => setColor(fromHex(e.target.value)) }),
       SWATCHES.map((c) => h('button', { type: 'button', class: 'swatch', 'aria-label': toHex(c), title: toHex(c), 'aria-pressed': String(toHex(c) === toHex(color)), style: { '--c': rgbCss(c) }, onclick: () => setColor(c) }))),
@@ -204,8 +207,8 @@ function lightPage() {
       h('section', { class: 'panel controls light-controls' },
         colorPanel,
         h('div', { class: 'sliders' },
-          steps({ id: 'bri', label: L('Luminosité', 'Brightness'), value: l.brightness, max: 4, text: (x) => `${x * 25} %`, oncommit: (x) => set({ brightness: x }) }),
-          !fixed && !custom && l.on && steps({ id: 'spd', label: L('Vitesse', 'Speed'), value: l.speed, max: 4, text: (x) => `${x + 1} / 5`, oncommit: (x) => set({ speed: x }) }),
+          steps({ id: 'bri', label: L('Luminosité', 'Brightness'), value: l.brightness, max: caps().brightMax ?? 4, text: (x) => `${Math.round((x * 100) / (caps().brightMax ?? 4))} %`, oncommit: (x) => set({ brightness: x }) }),
+          !fixed && !custom && l.on && steps({ id: 'spd', label: L('Vitesse', 'Speed'), value: l.speed, max: caps().speedMax ?? 4, text: (x) => `${x + 1} / ${(caps().speedMax ?? 4) + 1}`, oncommit: (x) => set({ speed: x }) }),
           !caps().noSleep && toggle(L('Ne jamais s’éteindre', 'Never turn off'), S.settings.neverSleep, (x) => act('neverSleep', x), L('Sur tous tes profils.', 'On all your profiles.')),
           !caps().noSleep && !S.settings.neverSleep && steps({ id: 'slp', label: L('Extinction après', 'Turn off after'), value: Math.min(l.sleep, 60), max: 60, text: (x) => (x ? `${x} min` : L('jamais', 'never')), oncommit: (x) => set({ sleep: x }) }),
           !caps().noReverse && !fixed && !custom && l.on && toggle(L('Inverser le sens', 'Reverse direction'), !l.forward, (x) => set({ forward: !x }))))));
@@ -282,7 +285,7 @@ function keyEditor(k) {
     form = h('div', { class: 'form' },
       h('div', { class: 'row' }, h('span', { class: 'pole n' }, nameOf(a.keys[0])), h('span', {}, L('et', 'and')), h('span', { class: 'pole s' }, a.keys[1] ? nameOf(a.keys[1]) : '?'),
         a.keys[1] ? btn(L('Changer la deuxième', 'Change the second'), () => { a.keys[1] = 0; render(); }) : h('span', { class: 'hint' }, L('Clique la deuxième touche sur le clavier.', 'Click the second key on the board.'))),
-      h('label', { class: 'field' }, L('Quand les deux sont enfoncées', 'When both are pressed'),
+      caps().socdLast ? h('p', { class: 'hint' }, L('La dernière touche enfoncée gagne. Ce clavier ne garde qu’une paire par profil.', 'The last key pressed wins. This keyboard keeps one pair per profile.')) : h('label', { class: 'field' }, L('Quand les deux sont enfoncées', 'When both are pressed'),
         h('select', { 'data-fid': 'socd', onchange: (ev) => { a.mode = +ev.target.value; } }, [
           L('la dernière enfoncée gagne', 'the last one pressed wins'), `${nameOf(a.keys[0])} ${L('gagne toujours', 'always wins')}`,
           `${a.keys[1] ? nameOf(a.keys[1]) : L('la deuxième', 'the second')} ${L('gagne toujours', 'always wins')}`, L('aucune ne compte', 'neither counts'),
@@ -320,7 +323,7 @@ function keyEditor(k) {
             : e.type === 'simple' ? `${L('Fait actuellement', 'Currently does')} : ${nameOf(current)}` : pick(KINDS[e.type].help))),
       h('div', { class: 'row' },
         layer === 0 && !isFn && !caps().noAdv && h('label', { class: 'field inline' }, L('Fonction', 'Function'), h('select', { 'data-fid': 'kind', onchange: (ev) => { S.edit = { type: ev.target.value, adv: freshAdv(ev.target.value, k.code), slot: 0 }; render(); } },
-          Object.entries(KINDS).map(([id, t]) => h('option', { value: id, selected: id === e.type }, pick(t.name))))),
+          Object.entries(KINDS).filter(([id]) => id === 'simple' || !caps().adv || caps().adv.includes(id)).map(([id, t]) => h('option', { value: id, selected: id === e.type }, pick(t.name))))),
         e.type !== 'simple' && h('button', { type: 'button', class: 'main', disabled: !advReady(a), onclick: async () => { if (await act('adv', { code: k.code, adv: a })) toast(L('Fonction enregistrée.', 'Function saved.')); } }, L('Enregistrer', 'Save')),
         !isFn && btn(L('Remettre d’origine', 'Restore default'), async () => { if (layer === 0 && k.adv) await act('clearAdv', k.code); await act('unbind', { code: k.code, layer }); openKey(k.code); render(); }))),
     form,
@@ -343,9 +346,9 @@ function profilesPage() {
   const add = (exe) => { if (!known(exe)) saveRules([...rules, { exe, profile: cur, on: true }]); S.dialog = null; };
   return h('div', { class: 'page profiles' },
     swapPanel(),
-    h('section', { class: 'panel' }, h('h2', {}, L('Les quatre profils du clavier', 'The keyboard’s four profiles')),
+    h('section', { class: 'panel' }, h('h2', {}, L(`Les ${slots().length === 3 ? 'trois' : 'quatre'} profils du clavier`, `The keyboard’s ${slots().length === 3 ? 'three' : 'four'} profiles`)),
       h('p', { class: 'hint' }, L('Ils sont enregistrés dans le clavier et marchent même sur un autre PC.', 'They live in the keyboard and work on any PC.')),
-      h('ul', { class: 'rows' }, [0, 1, 2, 3].map((n) => h('li', { class: `${n === cur ? 'current' : ''} ${s.enabled[n] ? '' : 'off'}` },
+      h('ul', { class: 'rows' }, slots().map((n) => h('li', { class: `${n === cur ? 'current' : ''} ${s.enabled[n] ? '' : 'off'}` },
         h('input', { type: 'text', maxlength: 24, value: s.names[n], placeholder: `${L('Profil', 'Profile')} ${n + 1}`, 'data-fid': `pn:${n}`, 'aria-label': `${L('Nom du profil', 'Profile name')} ${n + 1}`, onchange: (e) => act('settings', { names: s.names.map((x, i) => (i === n ? e.target.value.trim() : x)) }, { quiet: true }) }),
         n === cur ? h('span', { class: 'state' }, L('En cours', 'In use')) : s.enabled[n] && btn(L('Utiliser', 'Use'), () => act('profile', n), { 'data-fid': `pa:${n}` }),
         h('span', { class: 'mini' }, toggle(`${L('Activer', 'Enable')} ${profileName(n)}`, s.enabled[n], (on) => act('enable', { n, on })))))),
@@ -364,7 +367,7 @@ function profilesPage() {
       h('p', { class: 'hint' }, L('Quand le jeu passe au premier plan, son profil s’active. Quand tu le quittes, le profil d’avant revient. Aimant doit rester ouvert près de l’horloge.', 'When the game comes to the front, its profile turns on. When you leave it, the previous one returns. Aimant has to stay open near the clock.')),
       rules.length ? h('ul', { class: 'rows' }, rules.map((r, i) => h('li', { class: r.on === false ? 'off' : '' },
         h('b', { class: 'grow' }, r.exe),
-        h('select', { 'aria-label': L('Profil', 'Profile'), 'data-fid': `rp:${i}`, onchange: (e) => saveRules(rules.map((x, j) => (j === i ? { ...x, profile: +e.target.value } : x))) }, [0, 1, 2, 3].filter((n) => s.enabled[n] || n === r.profile).map((n) => h('option', { value: n, selected: n === r.profile }, `${profileName(n)}${s.enabled[n] ? '' : L(' (désactivé)', ' (disabled)')}`))),
+        h('select', { 'aria-label': L('Profil', 'Profile'), 'data-fid': `rp:${i}`, onchange: (e) => saveRules(rules.map((x, j) => (j === i ? { ...x, profile: +e.target.value } : x))) }, slots().filter((n) => s.enabled[n] || n === r.profile).map((n) => h('option', { value: n, selected: n === r.profile }, `${profileName(n)}${s.enabled[n] ? '' : L(' (désactivé)', ' (disabled)')}`))),
         btn(L('Retirer', 'Remove'), () => saveRules(rules.filter((_, j) => j !== i)), { 'data-fid': `rr:${i}` }))))
         : h('p', { class: 'blank' }, L('Aucun jeu pour l’instant. Lance ton jeu, reviens ici et ajoute-le.', 'No game yet. Start your game, come back here and add it.')),
       h('div', { class: 'row wrap' },
@@ -400,6 +403,18 @@ function swapPanel() {
       board({ mode: 'pick', cap: (k) => ({ ...engraved(k.code), dim: k.code === 1 || (p.layer === 0 && !!k.adv), selected: cur && cur.code === k.code && cur.layer === p.layer }), onpick: choose })));
 }
 
+function updateText() {
+  const u = S.update;
+  return {
+    off: L('Les mises à jour marchent dans la version installée.', 'Updates work in the installed version.'),
+    idle: L('Aimant se met à jour tout seul.', 'Aimant updates itself.'), checking: L('Recherche d’une mise à jour…', 'Checking for updates…'),
+    latest: L('Tu as la dernière version. Aimant se met à jour tout seul.', 'You have the latest version. Aimant updates itself.'),
+    downloading: L(`Téléchargement de la version ${u.version} : ${u.percent ?? 0} %`, `Downloading version ${u.version}: ${u.percent ?? 0}%`),
+    ready: L(`La version ${u.version} est prête. Sans rien faire, elle s’installera quand la fenêtre sera fermée.`, `Version ${u.version} is ready. If you do nothing, it installs once the window is closed.`),
+    error: L('Impossible de vérifier les mises à jour. Aimant réessaiera plus tard.', 'Could not check for updates. Aimant will try again later.'),
+  }[u.state];
+}
+
 /* ---- Réglages ----------------------------------------------------------- */
 
 function settingsPage() {
@@ -413,6 +428,7 @@ function settingsPage() {
       h('label', { class: 'field' }, L('Lettres affichées sur les touches', 'Letters shown on the keys'), h('select', { 'data-fid': 'leg', onchange: (e) => save({ legends: e.target.value }) }, [['azerty', 'AZERTY (français)'], ['qwerty', 'QWERTY (US)'], ['qwertz', 'QWERTZ (Deutsch)'], ['es', 'QWERTY (español)']].map(([v, t]) => h('option', { value: v, selected: s.legends === v }, t)))),
       h('p', { class: 'hint' }, L('C’est Windows qui décide de la lettre envoyée. Si tu tapes Q et que A s’affiche, change la langue du clavier dans Windows.', 'Windows decides which letter is typed. If you press Q and A shows up, change the keyboard language in Windows.')),
       btn(L('Ouvrir la langue du clavier dans Windows', 'Open keyboard language in Windows'), () => act('windowsLanguage', null, { quiet: true }))),
+    kb && caps().untried && h('section', { class: 'panel' }, h('h2', {}, L('Clavier pas encore essayé', 'Keyboard not tried yet')), h('p', { class: 'hint' }, L('Aimant connaît ce modèle par l’app de son fabricant, mais personne ne l’a encore testé avec un vrai clavier. Chaque réglage est relu après envoi, et tes réglages d’origine sont dans Profils, « Revenir à la première sauvegarde ».', 'Aimant knows this model from its maker’s app, but nobody has tested it on a real keyboard yet. Every setting is read back after sending, and your original settings are in Profiles, “Go back to the first backup”.'))),
     kb && caps().noProfiles && h('section', { class: 'panel' }, h('h2', {}, L('Sauvegarde des réglages', 'Settings backup')),
       caps().untested && h('p', { class: 'hint' }, L('Ce modèle n’a jamais été essayé avec Aimant. Seuls le déclenchement et le Rapid Trigger sont réglables. Aimant relit chaque valeur après l’avoir écrite.', 'This model has never been tried with Aimant. Only actuation and Rapid Trigger can be set. Aimant reads every value back after writing it.')),
       h('div', { class: 'row wrap' },
@@ -433,5 +449,12 @@ function settingsPage() {
       toggle(L('Rester près de l’horloge quand je ferme la fenêtre', 'Stay near the clock when I close the window'), s.tray, (x) => save({ tray: x }), L('Nécessaire pour changer de profil selon le jeu.', 'Needed to switch profiles per game.')),
       s.tray && toggle(L('Réduire près de l’horloge', 'Minimize near the clock'), s.minToTray, (x) => save({ minToTray: x }), L('Sinon, le bouton Réduire envoie la fenêtre dans la barre des tâches.', 'Otherwise the Minimize button sends the window to the taskbar.')),
       toggle(L('Démarrer avec Windows', 'Start with Windows'), s.autostart, (x) => save({ autostart: x }), L('S’ouvre sans fenêtre, près de l’horloge.', 'Opens without a window, near the clock.')),
-      h('p', { class: 'hint' }, `Aimant ${S.version}. ${L('Application non officielle, sans lien avec les fabricants des claviers.', 'Unofficial app, not affiliated with any keyboard maker.')}`)));
+),
+    h('section', { class: 'panel' }, h('h2', {}, `Aimant ${S.version}`),
+      h('p', { class: 'hint' }, updateText()),
+      h('div', { class: 'row wrap' },
+        S.update.state === 'ready' ? h('button', { type: 'button', class: 'main', onclick: () => act('installUpdate', null, { quiet: true }) }, L('Installer et relancer', 'Install and restart'))
+          : S.update.state !== 'off' && btn(L('Chercher une mise à jour', 'Check for updates'), () => act('checkUpdate', null, { quiet: true }), { disabled: ['checking', 'downloading'].includes(S.update.state) }),
+        btn(L('Voir le code sur GitHub', 'View code on GitHub'), () => act('openRepo', null, { quiet: true }))),
+      h('p', { class: 'hint' }, `By saafuu. ${L('Application libre et non officielle, sans lien avec les fabricants des claviers.', 'Free, open-source and unofficial app, not affiliated with any keyboard maker.')}`)));
 }
