@@ -86,6 +86,12 @@ class Service extends EventEmitter {
     if (this.kb || this.stopped) return;
     try {
       if (this.demo) {
+        if (this.demo === 'monsgeek') {
+          const { RoyuanSim } = require('./royuan-sim');
+          const sim = new RoyuanSim({ animate: true });
+          await this.#attach(sim, 0x5030, new royuan.RoyuanKeyboard(sim, { vid: 0x3151 }));
+          return;
+        }
         if (this.demo === 'polar') {
           const { ArbiterSim } = require('./arbiter-sim');
           await this.#attachArbiter(new ArbiterSim(), 0xa001);

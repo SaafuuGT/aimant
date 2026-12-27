@@ -4,7 +4,7 @@
 
 Application Windows pour régler un clavier magnétique : pression touche par touche, Rapid Trigger, couleurs, touches et profils par jeu. Sans compte, sans pub, en français et en anglais.
 
-### [Télécharger Aimant pour Windows](https://github.com/@@OWNER@@/aimant/releases/latest/download/Aimant-Installation.exe)
+### [Télécharger Aimant pour Windows](https://github.com/SaafuuGT/aimant/releases/latest/download/Aimant-Installation.exe)
 
 Windows affiche un avertissement au premier lancement, car l'installeur n'est pas signé : « Informations complémentaires », puis « Exécuter quand même ». Ensuite, Aimant se met à jour tout seul.
 
@@ -12,16 +12,18 @@ Windows affiche un avertissement au premier lancement, car l'installeur n'est pa
 
 | Clavier | Ce qui se règle | État |
 | --- | --- | --- |
-| Royal Kludge C61 et claviers SparkLink | tout | utilisé au quotidien (C61 français) |
-| MonsGeek, Akko et marques sur puce RongYuan | pression, Rapid Trigger, couleurs, touches, profils | essayé sur un MonsGeek FUN60 MAX |
+| Royal Kludge C61 et claviers SparkLink | tout | essayé sur un C61 français |
+| MonsGeek magnétiques, Akko et marques sur puce RY5088 | pression, Rapid Trigger, couleurs, touches, profils | lecture essayée sur un FUN60 MAX, le reste sur clavier simulé |
 | Arbiter Studio Polar 75 PRO | pression, Rapid Trigger, couleurs, touches, Super Tap, 3 profils | pas encore essayé sur un vrai clavier |
 | Keychron, ATK, MCHOSE, AULA, SteelSeries (certains modèles) | pression, Rapid Trigger | pas encore essayé |
+
+**MonsGeek reconnus**, branchés en USB : FUN60 (MAX, PRO, Ultra, TMR, ISO, JP), FUN68 et FUN68 ISO, FUN75, FUN87 HE, M1 V5 HE et TMR, M2 V5, M3 V5, Shine68, Verve68 et Verve68T. Pas pris en charge : les modèles sans interrupteurs magnétiques (M1W, M3W, M5W, M7W…), le M1W HE et le MG75S HE, dont la puce est différente.
 
 À la première lecture, Aimant garde une copie de chaque profil : « Profils », puis « Revenir à la première sauvegarde ». Chaque réglage envoyé est relu.
 
 Ferme le site de réglage du fabricant avant d'utiliser Aimant : les deux se gênent.
 
-Un problème, ou un clavier essayé avec succès ? [Ouvre une issue](https://github.com/@@OWNER@@/aimant/issues) avec le modèle et l'identifiant USB.
+Un problème, ou un clavier essayé avec succès ? [Ouvre une issue](https://github.com/SaafuuGT/aimant/issues) avec le modèle et l'identifiant USB.
 
 ## Développer
 
@@ -29,6 +31,7 @@ Un problème, ou un clavier essayé avec succès ? [Ouvre une issue](https://git
 npm install
 npm run demo         # C61 simulé
 npm run demo:polar   # Polar 75 PRO simulé
+npm run demo:monsgeek   # MonsGeek FUN60 MAX simulé
 npm start            # vrai clavier
 npm test
 npm run dist         # dist/Aimant-Installation.exe

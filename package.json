@@ -9,6 +9,7 @@
     "start": "electron .",
     "demo": "electron . --demo",
     "demo:polar": "electron . --demo=polar",
+    "demo:monsgeek": "electron . --demo=monsgeek",
     "test": "node --test",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
@@ -76,16 +77,16 @@
     },
     "publish": {
       "provider": "github",
-      "owner": "saafuu",
+      "owner": "SaafuuGT",
       "repo": "aimant"
     },
     "copyright": "© 2026 saafuu"
   },
   "license": "AGPL-3.0-or-later",
   "private": true,
-  "homepage": "https://github.com/saafuu/aimant",
+  "homepage": "https://github.com/SaafuuGT/aimant",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/saafuu/aimant.git"
+    "url": "git+https://github.com/SaafuuGT/aimant.git"
   }
 }

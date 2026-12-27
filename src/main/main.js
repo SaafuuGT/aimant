@@ -8,7 +8,7 @@ const FACTORY = require('./factory');
 const { Updater } = require('./updater');
 const { fromViewLight } = require('./royuan');
 
-const DEMO = process.argv.includes('--demo=polar') ? 'polar' : process.argv.includes('--demo');
+const DEMO = ['polar', 'monsgeek'].find((k) => process.argv.includes(`--demo=${k}`)) || process.argv.includes('--demo');
 const HIDDEN = process.argv.includes('--hidden');
 if (DEMO) app.setPath('userData', path.join(app.getPath('appData'), 'Aimant-demo'));
 

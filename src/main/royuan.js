@@ -8,6 +8,9 @@
  * Format documenté par https://github.com/echtzeit-solutions/monsgeek-akko-linux
  * et vérifié en lecture sur un MonsGeek FUN60 MAX (micrologiciel 0x306).
  *
+ * Les puces RongYuan plus anciennes (YC…) ont d'autres commandes : leurs modèles
+ * ne sont pas dans la table, donc l'application ne leur écrit jamais rien.
+ *
  * Même interface que la classe Keyboard de protocol.js, pour que le service et
  * l'interface n'aient rien à savoir de la marque.
  */
@@ -32,8 +35,11 @@ const POSITIONS = 126;
 const FN = 61441; // code « Fn » de l'interface
 const USER_PICTURE = 13;
 const STATIC = 1;
-/** Octet d'option : 7 = arc-en-ciel, 8 = la couleur choisie ; en dessous, une couleur prédéfinie du clavier. */
-const OWN_COLOR = 8;
+/**
+ * Octet d'option : chez MonsGeek et Akko, 7 = arc-en-ciel et 8 = la couleur choisie ; c'est l'inverse
+ * sur les autres marques (3e champ de la table). En dessous de 7, une couleur prédéfinie du clavier.
+ */
+const colorOptions = (model) => (model[2] ? { rainbow: 8, own: 7 } : { rainbow: 7, own: 8 });
 
 /** Codes multimédia de l'interface → codes HID « consumer ». */
 const MEDIA = {
@@ -87,6 +93,22 @@ function encodeKey(code, fn) {
   throw new KeyboardError('type', 'Ce clavier ne propose pas cette fonction.');
 }
 
+/**
+ * Pour un modèle dont on n'a pas le plan : le plan connu qui ressemble le plus à ce que le clavier
+ * annonce. Quelques touches modifiées ne changent pas le résultat. Rien d'assez proche : null.
+ */
+function closestMatrix(live) {
+  let best = null;
+  let top = 0.85;
+  for (const m of DB.matrices) {
+    let same = 0;
+    let all = 0;
+    for (let i = 0; i < POSITIONS; i++) if (m[i] || live[i]) { all++; if (m[i] === live[i]) same++; }
+    if (same / all > top) { top = same / all; best = m; }
+  }
+  return best;
+}
+
 const modelOf = (vid, id) => DB.devices[`${vid}:${id}`];
 
 /**
@@ -116,28 +138,27 @@ class RoyuanKeyboard {
     await sleep(wait);
   }
 
-  /** Demande et réponse. La réponse répète la commande, sauf pour les tables magnétiques. */
-  async query(cmd, data = []) {
+  /**
+   * Demande et réponse. `raw` : un bloc de données, qui ne répète pas la commande ; on reconnaît
+   * alors une lecture trop hâtive à ce que la demande est encore dans le tampon du clavier.
+   */
+  async query(cmd, data = [], raw = cmd === CMD.GET_MAGNETISM) {
     if (this.cancelled?.()) throw new KeyboardError('cancelled', 'Lecture interrompue.');
     for (let n = 0; n < 5; n++) {
-      await this.send(cmd, data, { wait: this.gap * (n + 1) });
+      const wait = this.gap * (n + 1);
+      await this.send(cmd, data, { wait });
       const d = Buffer.from(await this.t.receive());
-      if (cmd !== CMD.GET_MAGNETISM) { if (d[0] === cmd) return d; continue; }
-      // Encore la demande dans le tampon : le clavier n'a pas fini.
-      if (!(d[0] === cmd && d[1] === data[0] && d[2] === data[1] && d[3] === data[2])) return d;
+      const ok = raw ? !(d[0] === cmd && data.every((v, i) => d[i + 1] === v)) : d[0] === cmd;
+      if (!ok) continue;
+      if (n) this.gap = Math.min(wait, 100); // clavier plus lent que prévu : on garde son rythme
+      return d;
     }
     throw new KeyboardError('timeout', `Le clavier ne répond pas (commande ${cmd}).`);
   }
 
   async pages(cmd, count, request) {
     const out = [];
-    for (let i = 0; i < count; i++) {
-      // Les blocs de données ne répètent pas la commande : une seule lecture.
-      if (cmd === CMD.GET_MAGNETISM) { out.push(await this.query(cmd, request(i))); continue; }
-      if (this.cancelled?.()) throw new KeyboardError('cancelled', 'Lecture interrompue.');
-      await this.send(cmd, request(i), { wait: this.gap });
-      out.push(Buffer.from(await this.t.receive()));
-    }
+    for (let i = 0; i < count; i++) out.push(await this.query(cmd, request(i), true));
     return Buffer.concat(out);
   }
 
@@ -152,7 +173,9 @@ class RoyuanKeyboard {
     const f = await this.query(CMD.GET_FEATURES);
     const precision = f[1] === 0xaa ? f[2] : version >= 1280 ? 2 : version >= 768 ? 1 : 0;
     this.unit = [100, 10, 5][precision] ?? 10; // micromètres par unité du clavier
-    this.matrix = DB.matrices[model[1]];
+    this.matrix = DB.matrices[model[1]] || null;
+    this.tried = model[0] === 'MonsGeek FUN60 MAX'; // le seul essayé sur un vrai clavier, en lecture
+    this.option = colorOptions(model);
     const profile = await this.activeProfile();
     const rate = (await this.query(CMD.GET_RATE))[2];
     const s = {
@@ -167,15 +190,23 @@ class RoyuanKeyboard {
   async readProfile(s) {
     const map = await this.pages(CMD.GET_KEYMATRIX, 8, (i) => [s.profile, 0xff, i, 0]);
     // La couche Fn ne dépend pas du profil mais du système (Windows ou Mac) réglé dans le clavier.
-    this.sys = (await this.query(CMD.GET_OPTIONS))[1] === 1 ? 1 : 0;
+    const options = await this.query(CMD.GET_OPTIONS);
+    this.sys = options[1] === 1 ? 1 : 0;
+    this.fnSet = options[2] === 1 ? 1 : 0; // deux couches Fn par système ; on modifie celle qui est en service
     const fnMap = await this.readFn();
+    const plain = (pos) => { const v = decodeKey(map.subarray(4 * pos, 4 * pos + 4), false); return v >= 4 && v <= 255 ? v : 0; };
+    if (!this.matrix) {
+      const live = Array.from({ length: POSITIONS }, (_, pos) => plain(pos));
+      const near = closestMatrix(live);
+      this.matrix = near ? live.map((v, pos) => near[pos] || (near.includes(v) ? 0 : v)) : live;
+    }
     const keys = [];
     for (let pos = 0; pos < POSITIONS; pos++) {
       const entry = map.subarray(4 * pos, 4 * pos + 4);
-      // La table donne la touche gravée ; la touche Fn n'y est pas, on la reconnaît à sa fonction.
-      const code = this.matrix[pos] || (decodeKey(entry, false) === FN ? 1 : 0);
-      if (!code || keys.some((k) => k.code === code)) continue;
       const normal = decodeKey(entry, false);
+      // La table donne la touche gravée ; la touche Fn n'y est pas, on la reconnaît à sa fonction.
+      const code = this.matrix[pos] || (normal === FN ? 1 : 0);
+      if (!code || keys.some((k) => k.code === code)) continue;
       keys.push({
         code, pos, row: pos % 6, col: Math.floor(pos / 6), rgb: [0, 0, 0], mag: {},
         raw: { 0: code === 1 && normal === FN ? 0xf001 : normal, 1: decodeKey(fnMap.subarray(4 * pos, 4 * pos + 4), true) },
@@ -189,8 +220,8 @@ class RoyuanKeyboard {
     return { keys, light: await this.readLight(), global: this.globalOf(keys) };
   }
 
-  /** [système, variante Fn (toujours la principale), 0xFF, bloc] */
-  readFn() { return this.pages(CMD.GET_FN, 8, (i) => [this.sys, 0, 0xff, i]); }
+  /** [système, couche Fn 1 ou 2, 0xFF, bloc] */
+  readFn() { return this.pages(CMD.GET_FN, 8, (i) => [this.sys, this.fnSet, 0xff, i]); }
 
   async readTable(sub) {
     const wide = sub !== MAG.MODE;
@@ -300,7 +331,7 @@ class RoyuanKeyboard {
       if (!k || layer > 1) throw new KeyboardError('key', 'Touche ou couche inconnue.');
       const entry = encodeKey(value === 0xf001 ? FN : value, layer === 1);
       if (layer === 0) await this.send(CMD.SET_KEYMATRIX, [s.profile, k.pos, 0, 0, 1, 0, 0, ...entry], { wait: this.settle });
-      else await this.send(CMD.SET_FN, [this.sys, 0, k.pos, 0, 0, 0, 0, ...entry], { wait: this.settle });
+      else await this.send(CMD.SET_FN, [this.sys, this.fnSet, k.pos, 0, 0, 0, 0, ...entry], { wait: this.settle });
       done.push([k, layer, entry]);
     }
     const map = await this.pages(CMD.GET_KEYMATRIX, 8, (i) => [s.profile, 0xff, i, 0]);
@@ -328,7 +359,7 @@ class RoyuanKeyboard {
     if (s.light.mode && s.light.mode !== USER_PICTURE && s.light.mode !== STATIC) this.lastOption = s.light.option;
     // La couleur fixe doit toujours demander la couleur choisie ; les autres effets retrouvent leur option.
     const borrowed = s.light.mode === USER_PICTURE || s.light.mode === STATIC;
-    const option = picture ? 0 : patch.option ?? (mode === STATIC ? OWN_COLOR : borrowed ? this.lastOption ?? 7 : s.light.option);
+    const option = picture ? 0 : patch.option ?? (mode === STATIC ? this.option.own : borrowed ? this.lastOption ?? this.option.rainbow : s.light.option);
     const color = picture ? [0, 200, 200] : l.colors[0];
     await this.send(CMD.SET_LED, [mode, 4 - clamp(l.speed, 0, 4), clamp(l.brightness, 0, 4), option, ...color], { checksumAt: 8, wait: this.settle });
     s.light = await this.readLight();
@@ -404,7 +435,7 @@ class RoyuanKeyboard {
       }),
       caps: {
         layers: 2, noGlobal: true, noDeadTop: true, noAdv: true, noCalibrate: true, noFactory: true, noSleep: true, noReverse: true,
-        oneColor: true, noMouse: true,
+        oneColor: true, noMouse: true, untried: !this.tried,
         effects: EFFECTS.map(([id, fr, en]) => [id === USER_PICTURE ? LIGHT_CUSTOM : id, fr, en]),
         fixedMode: 1,
       },
@@ -415,4 +446,4 @@ class RoyuanKeyboard {
 /** L'interface parle du mode « 21 » pour le touche par touche. */
 const fromViewLight = (patch) => (patch.mode === LIGHT_CUSTOM ? { ...patch, mode: USER_PICTURE } : patch);
 
-module.exports = { RoyuanKeyboard, fromViewLight, encode, decodeKey, encodeKey, modelOf, VIDS, USAGE_PAGE, USAGE_CONFIG, USAGE_EVENTS, CMD, MAG, DB };
+module.exports = { RoyuanKeyboard, fromViewLight, encode, decodeKey, encodeKey, modelOf, closestMatrix, VIDS, USAGE_PAGE, USAGE_CONFIG, USAGE_EVENTS, CMD, MAG, DB };
