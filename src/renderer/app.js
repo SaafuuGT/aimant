@@ -39,11 +39,12 @@ function footer() {
   if (!f) return;
   const link = (ok, text) => h('span', { class: `link ${ok ? 'ok' : ''}` }, text);
   const m = S.mouse;
-  const saved = S.saving ? (S.section === 'mouse' ? L('Envoi à la souris…', 'Sending to mouse…') : L('Envoi au clavier…', 'Sending to keyboard…'))
+  const saved = S.saving ? (S.section === 'pad' ? L('Envoi à la manette…', 'Sending to controller…') : S.section === 'mouse' ? L('Envoi à la souris…', 'Sending to mouse…') : L('Envoi au clavier…', 'Sending to keyboard…'))
     : S.savedAt && (S.section === 'mouse' ? m : S.section === 'kb' && S.kb) ? (S.section === 'mouse' ? L('Enregistré dans la souris', 'Saved in the mouse') : L('Enregistré dans le clavier', 'Saved in the keyboard')) : '';
   f.replaceChildren(
     link(S.kb, S.kb ? `${S.kb.model} ${L('connecté', 'connected')}` : L('Aucun clavier', 'No keyboard')),
     link(m && !m.asleep, m ? `${m.name}${m.battery ? ` : ${m.battery.percent} %` : ''}` : L('Aucune souris', 'No mouse')),
+    padCount() ? link(true, S.pads.pads[0] ? `${S.pads.pads[0].name}${S.pads.pads[0].battery ? ` : ${S.pads.pads[0].battery.percent} %` : ''}` : L('Manette Xbox', 'Xbox controller')) : '',
     S.demo && h('span', { class: 'demo' }, L('Mode démo : appareils simulés', 'Demo mode: simulated devices')) || '',
     h('span', { class: 'grow' }),
     h('span', {}, S.section === 'kb' && S.kb?.loading ? L('Lecture du profil…', 'Reading the profile…') : saved));
@@ -58,22 +59,25 @@ function render() {
   const hidden = { light: caps().noLight, keys: caps().noRemap, profiles: caps().noProfiles };
   if (hidden[S.tab]) S.tab = 'touch';
   const isMouse = S.section === 'mouse';
+  const isPad = S.section === 'pad';
+  if (isPad && S.ptab !== 'settings' && padCount() && !padTabs().some(([id]) => id === S.ptab)) S.ptab = 'power';
   const home = S.section === 'home';
-  const tabs = home ? [['menu', ['Mes appareils', 'My devices']], ['settings', ['Réglages', 'Settings']]] : isMouse ? MTABS : TABS.filter(([id]) => !hidden[id]);
-  const current = home ? S.htab : isMouse ? S.mtab : S.tab;
+  const tabs = home ? [['menu', ['Mes appareils', 'My devices']], ['settings', ['Réglages', 'Settings']]] : isMouse ? MTABS : isPad ? padTabs() : TABS.filter(([id]) => !hidden[id]);
+  const current = home ? S.htab : isMouse ? S.mtab : isPad ? S.ptab : S.tab;
   const body = current === 'settings' ? settingsPage
     : home ? homePage
       : isMouse ? (S.mouse?.ready ? MPAGES[S.mtab] : mouseWaiting)
+        : isPad ? (padCount() ? PPAGES[S.ptab] : padWaiting)
         : S.kb ? PAGES[S.tab] : waitingPage;
   section = null;
   document.getElementById('app').replaceChildren(
     h('header', {},
       h('button', { type: 'button', class: 'brand', 'data-fid': 'home', 'aria-label': L('Aimant, menu principal', 'Aimant, main menu'), onclick: () => leave() }, h('span', { class: 'mark', 'aria-hidden': 'true' }, h('i'), h('i')), 'Aimant', h('small', {}, 'by saafuu')),
-      !home && h('div', { class: 'which' }, segmented(L('Appareil', 'Device'), [['kb', L('Clavier', 'Keyboard')], ['mouse', L('Souris', 'Mouse')]], S.section, enter)),
+      !home && h('div', { class: 'which' }, segmented(L('Appareil', 'Device'), [['kb', L('Clavier', 'Keyboard')], ['mouse', L('Souris', 'Mouse')], ['pad', L('Manette', 'Controller')]], S.section, enter)),
       h('nav', { role: 'tablist' }, tabs.map(([id, name]) => h('button', { type: 'button', role: 'tab', 'data-fid': `tab:${id}`, 'aria-selected': String(current === id), onclick: () => go(id) }, pick(name)))),
       h('span', { class: 'grow drag' }),
       S.update.state === 'ready' && h('button', { type: 'button', class: 'main update', title: L(`Installer la version ${S.update.version} et relancer Aimant`, `Install version ${S.update.version} and restart Aimant`), onclick: () => act('installUpdate', null, { quiet: true }) }, L('Mettre à jour', 'Update')),
-      !home && !isMouse && S.kb && !caps().noProfiles && h('label', { class: 'prof' }, L('Profil actif', 'Active profile'), h('select', { 'data-fid': 'prof', onchange: (e) => act('profile', +e.target.value) }, slots().filter((n) => S.settings.enabled[n] || n === S.kb.profile).map((n) => h('option', { value: n, selected: n === S.kb.profile }, profileName(n))))),
+      S.section === 'kb' && S.kb && !caps().noProfiles && h('label', { class: 'prof' }, L('Profil actif', 'Active profile'), h('select', { 'data-fid': 'prof', onchange: (e) => act('profile', +e.target.value) }, slots().filter((n) => S.settings.enabled[n] || n === S.kb.profile).map((n) => h('option', { value: n, selected: n === S.kb.profile }, profileName(n))))),
       h('div', { class: 'win' },
         winBtn('minimize', L('Réduire', 'Minimize'), 'M1 6h10'),
         winBtn('maximize', S.max ? L('Restaurer', 'Restore') : L('Agrandir', 'Maximize'), S.max ? 'M1.5 3.5h7v7h-7zM3.5 3.5v-2h7v7h-2' : 'M1.5 1.5h9v9h-9z'),
@@ -89,7 +93,8 @@ function render() {
 async function go(tab) {
   if (S.calib) { S.calib = null; await act('calibrate', false, { quiet: true }); }
   if (S.section === 'home') S.htab = tab;
-  else if (S.section === 'mouse') { S.mtab = tab; S.macro.rec = false; } else S.tab = tab;
+  else if (S.section === 'mouse') { S.mtab = tab; S.macro.rec = false; } else if (S.section === 'pad') S.ptab = tab;
+  else S.tab = tab;
   S.swapPick = null;
   S.dialog = null;
   if (tab === 'settings') loadDevices();
@@ -97,7 +102,7 @@ async function go(tab) {
   render();
 }
 /** Ce qu'on voit sur l'onglet Réglages, où qu'on soit. */
-const onSettings = () => (S.section === 'home' ? S.htab : S.section === 'mouse' ? S.mtab : S.tab) === 'settings';
+const onSettings = () => (S.section === 'home' ? S.htab : S.section === 'mouse' ? S.mtab : S.section === 'pad' ? S.ptab : S.tab) === 'settings';
 async function loadDevices() {
   const r = await window.aimant.do('devices');
   if (!r.ok || JSON.stringify(r.ok) === JSON.stringify(S.devices)) return;
@@ -113,7 +118,7 @@ async function leave() {
 /** La course en direct ne tourne que quand on la regarde. */
 function liveWanted() { act('live', S.section === 'kb' && S.tab === 'touch' && !document.hidden, { quiet: true }); }
 /** La souris est relue plus souvent quand elle est à l'écran. */
-function watchers() { liveWanted(); act('mouseVisible', S.section !== 'kb' && !document.hidden, { quiet: true }); }
+function watchers() { liveWanted(); act('mouseVisible', ['home', 'mouse'].includes(S.section) && !document.hidden, { quiet: true }); act('padVisible', S.section === 'pad' && !document.hidden, { quiet: true }); }
 document.addEventListener('visibilitychange', watchers);
 
 window.aimant.on('state', (kb) => {
@@ -128,19 +133,29 @@ window.aimant.on('mouse', (m) => {
   if (onSettings()) loadDevices();
   const same = JSON.stringify(m) === JSON.stringify(S.mouse);
   S.mouse = m;
-  if (S.section === 'kb') footer();
+  if (!['home', 'mouse'].includes(S.section)) footer();
   else if (!same || S.saving) render(); // une simple relecture ne ferme pas une liste ouverte
 });
 window.aimant.on('mouseStatus', (x) => { S.mouseStatus = x; });
-window.aimant.on('status', (s) => { S.status = s; if (!S.kb && S.section !== 'mouse') render(); });
+window.aimant.on('status', (s) => { S.status = s; if (!S.kb && ['home', 'kb'].includes(S.section)) render(); });
 window.aimant.on('settings', (s) => { S.settings = s; render(); });
 window.aimant.on('live', onLive);
-window.aimant.on('update', (u) => { const was = S.update.state; S.update = u; if ([S.tab, S.mtab, S.htab].includes('settings') || u.state !== was) render(); });
+window.aimant.on('padLive', onPadLive);
+window.aimant.on('pads', (p) => {
+  const same = JSON.stringify(p) === JSON.stringify(S.pads);
+  const before = edgePad()?.edge.slots;
+  S.pads = p;
+  if (!edgePad() || (!before && edgePad().edge.slots)) S.edge.draft = null;
+  if (onSettings()) loadDevices();
+  if (!['home', 'pad'].includes(S.section)) footer();
+  else if (!same) render();
+});
+window.aimant.on('update', (u) => { const was = S.update.state; S.update = u; if (onSettings() || u.state !== was) render(); });
 window.aimant.on('max', (m) => { S.max = m; render(); });
 
 (async () => {
   const r = (await window.aimant.do('hello')).ok;
-  Object.assign(S, { settings: r.settings, status: r.status, kb: r.state, mouse: r.mouse, mouseStatus: r.mouseStatus, demo: r.demo, version: r.version, update: r.update });
+  Object.assign(S, { settings: r.settings, status: r.status, kb: r.state, mouse: r.mouse, pads: r.pads, mouseStatus: r.mouseStatus, demo: r.demo, version: r.version, update: r.update });
   watchers();
   render();
 })();

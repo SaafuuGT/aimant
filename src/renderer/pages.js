@@ -521,5 +521,5 @@ function settingsPage() {
         S.update.state === 'ready' ? h('button', { type: 'button', class: 'main', onclick: () => act('installUpdate', null, { quiet: true }) }, L('Installer et relancer', 'Install and restart'))
           : S.update.state !== 'off' && btn(L('Chercher une mise à jour', 'Check for updates'), () => act('checkUpdate', null, { quiet: true }), { disabled: ['checking', 'downloading'].includes(S.update.state) }),
         btn(L('Voir le code sur GitHub', 'View code on GitHub'), () => act('openRepo', null, { quiet: true }))),
-      h('p', { class: 'hint' }, `By saafuu. ${L('Application libre et non officielle, sans lien avec les fabricants des claviers et des souris.', 'Free, open-source and unofficial app, not affiliated with any keyboard or mouse maker.')}`)));
+      h('p', { class: 'hint' }, `By saafuu. ${L('Application libre et non officielle, sans lien avec les fabricants des claviers, des souris et des manettes.', 'Free, open-source and unofficial app, not affiliated with any keyboard, mouse or controller maker.')}`)));
 }

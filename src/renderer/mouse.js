@@ -46,13 +46,15 @@ function homePage() {
       S.kb ? S.kb.model : { reading: L('Lecture du clavier…', 'Reading the keyboard…'), unsupported: L('Clavier non reconnu', 'Keyboard not recognised'), error: L('Clavier illisible', 'Keyboard unreadable'), dongle: L('Branche le câble USB', 'Plug in the USB cable') }[S.status.state] || L('Aucun clavier branché', 'No keyboard plugged in'),
       S.kb ? [!caps().noProfiles && h('span', {}, profileName(S.kb.profile)), h('span', {}, `${mm(S.kb.global.act)} mm`)] : L('Branche ton clavier magnétique en USB.', 'Plug in your magnetic keyboard over USB.'), !S.kb),
     card('mouse', L('Souris', 'Mouse'), mouseArt(), m ? m.name : L('Aucune souris reconnue', 'No supported mouse found'),
-      m ? [battery(m.battery), m.asleep ? h('span', {}, L('en veille', 'asleep')) : null, m.dpi?.value && h('span', {}, `${m.dpi.value} DPI`), m.rate && h('span', {}, `${m.rate.value} Hz`)] : L('Branche-la, ou bouge-la si elle est sans fil.', 'Plug it in, or move it if it is wireless.'), !m));
+      m ? [battery(m.battery), m.asleep ? h('span', {}, L('en veille', 'asleep')) : null, m.dpi?.value && h('span', {}, `${m.dpi.value} DPI`), m.rate && h('span', {}, `${m.rate.value} Hz`)] : L('Branche-la, ou bouge-la si elle est sans fil.', 'Plug it in, or move it if it is wireless.'), !m),
+    padCard(card));
 }
 
 function enter(section) {
   if (S.calib) { S.calib = null; act('calibrate', false, { quiet: true }); }
   S.section = section;
   if (section === 'mouse' && S.mtab === 'settings') S.mtab = 'perf';
+  if (section === 'pad' && S.ptab === 'settings') S.ptab = 'power';
   if (section === 'kb' && S.tab === 'settings') S.tab = 'touch';
   if (section !== 'home') document.querySelector('main')?.scrollTo(0, 0);
   watchers();

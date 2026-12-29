@@ -2,7 +2,7 @@
   "name": "aimant",
   "productName": "Aimant",
   "version": "1.4.0",
-  "description": "Réglages pour claviers magnétiques et souris, sans compte ni pub",
+  "description": "Réglages pour claviers magnétiques, souris et manettes, sans compte ni pub",
   "author": "saafuu",
   "main": "src/main/main.js",
   "scripts": {

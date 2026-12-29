@@ -1,9 +1,10 @@
 'use strict';
-const { app, globalShortcut, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, nativeImage, powerMonitor } = require('electron');
+const { app, globalShortcut, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, nativeImage, powerMonitor, Notification } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { Service, isKeyboard } = require('./service');
 const { MouseService, isMouse, loadLibrary } = require('./mouse');
+const { PadService, isPad } = require('./pads');
 const { Usb } = require('./usb');
 const { deviceList, toggled } = require('./devices');
 const foreground = require('./foreground');
@@ -22,6 +23,7 @@ let calibrating = false;
 let service;
 let mouse;
 let usb;
+let pads;
 let settings;
 const auto = new foreground.AutoProfile();
 let updater;
@@ -30,7 +32,7 @@ const DEFAULTS = {
   v: 2, lang: null, legends: 'azerty', tray: true, minToTray: false, autostart: true, trayHintSeen: false,
   enabled: [true, true, true, true], swap: null, swapOrig: [], neverSleep: false, reopenHidden: false,
   autoSwitch: true, names: ['', '', '', ''], rules: [],
-  mouse: null, mouseDpi: {}, macros: [], ignored: [],
+  mouse: null, mouseDpi: {}, macros: [], ignored: [], pads: null,
 };
 const settingsFile = () => path.join(app.getPath('userData'), 'reglages.json');
 
@@ -96,7 +98,7 @@ function openWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('close', () => { if (!quitting && settings.tray) hintTray(); });
-  win.on('closed', () => { win = null; service.setLive(false); mouse?.setVisible(false);
+  win.on('closed', () => { win = null; service.setLive(false); mouse?.setVisible(false); pads?.setVisible(false);
     if (calibrating) ACTIONS.calibrate(false).catch(() => {});
     if (!settings.tray) app.quit(); });
 }
@@ -108,8 +110,8 @@ function hintTray() {
 }
 
 const TEXT = {
-  fr: { mouse: 'Souris', open: 'Ouvrir Aimant', quit: 'Quitter', profile: 'Profil', hint: "Aimant reste ici pour changer de profil quand tu lances un jeu. Clic droit pour quitter." },
-  en: { mouse: 'Mouse', open: 'Open Aimant', quit: 'Quit', profile: 'Profile', hint: 'Aimant stays here to switch profiles when you start a game. Right-click to quit.' },
+  fr: { charge: 'La batterie de la manette est presque vide.', mouse: 'Souris', open: 'Ouvrir Aimant', quit: 'Quitter', profile: 'Profil', hint: "Aimant reste ici pour changer de profil quand tu lances un jeu. Clic droit pour quitter." },
+  en: { charge: 'The controller battery is almost empty.', mouse: 'Mouse', open: 'Open Aimant', quit: 'Quit', profile: 'Profile', hint: 'Aimant stays here to switch profiles when you start a game. Right-click to quit.' },
 };
 const T = (k) => TEXT[settings.lang === 'fr' ? 'fr' : 'en'][k];
 
@@ -121,7 +123,7 @@ function buildTray() {
   }
   const active = service?.state?.profile;
   const power = mouse?.view()?.battery;
-  tray.setToolTip(['Aimant', active !== undefined && (settings.names[active] || `${T('profile')} ${active + 1}`), power && `${T('mouse')} ${power.percent} %`].filter(Boolean).join(' · '));
+  tray.setToolTip(['Aimant', active !== undefined && (settings.names[active] || `${T('profile')} ${active + 1}`), power && `${T('mouse')} ${power.percent} %`, ...(pads?.view().pads || []).filter((p) => p.battery).map((p) => `${p.name} ${p.battery.percent} %`)].filter(Boolean).join(' · '));
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: T('open'), click: openWindow },
     { type: 'separator' },
@@ -132,6 +134,20 @@ function buildTray() {
     { type: 'separator' },
     { label: T('quit'), click: () => { quitting = true; app.quit(); } },
   ]));
+}
+
+function startPads(hid, ok) {
+  const sim = DEMO ? require('./pad-sim').simPads(['edge', 'ds5'], { animate: true, rate: 40 }) : null;
+  const win32 = require('./winpads');
+  pads = new PadService({
+    hid: sim ? sim.hid : hid, usb: sim ? new Usb(sim.hid, { ignored: () => settings.ignored.map((d) => d.id), paths: () => null }) : usb,
+    dir: DEMO ? null : app.getPath('userData'), prefs: () => settings, savePrefs: saveSettings, ...(DEMO ? {} : win32),
+  });
+  pads.on('state', (s) => { send('pads', s); buildTray(); });
+  pads.on('live', (l) => send('padLive', l));
+  pads.on('low', ({ name, percent }) => { if (Notification.isSupported()) new Notification({ title: `${name} : ${percent} %`, body: T('charge'), icon: asset('icon.png') }).show(); });
+  if (DEMO || ok) setTimeout(() => pads.start(), DEMO ? 0 : 2500);
+  powerMonitor.on('suspend', () => pads.suspend());
 }
 
 /** Touche de changement : le clavier envoie F24, Windows nous prévient. */
@@ -223,6 +239,11 @@ const ACTIONS = {
   live: (on) => service.setLive(!!on),
   mouse: ({ name, arg }) => mouse.set(name, arg),
   mouseVisible: (on) => mouse.setVisible(!!on),
+  pad: (patch) => pads.set(patch),
+  padOff: (key) => pads.off(String(key)),
+  padSlot: ({ key, slot, patch }) => pads.setSlot({ key, slot, patch }),
+  padRestore: ({ key, slot }) => pads.restoreSlot({ key, slot }),
+  padVisible: (on) => pads.setVisible(!!on),
   mouseChoose: (id) => mouse.choose(String(id)),
   async devices() {
     const lib = await loadLibrary(app.getPath('userData'));
@@ -230,10 +251,11 @@ const ACTIONS = {
     const m = mouse.view();
     return deviceList({
       seen: DEMO || !usb.hid ? [] : await usb.seen(), names: usb.names, ignored: settings.ignored,
-      kinds: [{ kind: 'keyboard', test: isKeyboard }, { kind: 'mouse', test: (d) => isMouse(lib, d) }],
+      kinds: [{ kind: 'keyboard', test: isKeyboard }, { kind: 'mouse', test: (d) => isMouse(lib, d) }, { kind: 'pad', test: isPad }],
       known: [
         board && { id: service.usbId, kind: 'keyboard', name: board.model },
         m && { id: m.id, kind: 'mouse', name: m.name }, ...(m?.others || []).map((o) => ({ ...o, kind: 'mouse' })),
+        ...pads.view().pads.map((p) => ({ id: p.id, kind: 'pad', name: p.name })),
       ].filter(Boolean),
     });
   },
@@ -242,6 +264,7 @@ const ACTIONS = {
     saveSettings({ ignored: toggled(settings.ignored, d) });
     service.refresh();
     await mouse.refresh();
+    await pads.refresh();
   },
   original: () => service.importFrom(service.originalPath(service.state.profile)),
   async export() {
@@ -266,8 +289,8 @@ const ACTIONS = {
   openRepo: () => shell.openExternal(require('../../package.json').homepage),
   diagnostic: async () => { const d = await service.diagnostic(); return { ...d, mouse: mouse.diagnostic() }; },
   windowsLanguage: () => shell.openExternal('ms-settings:regionlanguage'),
-  settings: (patch) => saveSettings(Object.fromEntries(Object.entries(patch).filter(([k]) => k in DEFAULTS && k !== 'ignored'))),
-  hello: () => ({ settings, status: service.status, state: service.state && { ...service.view(), loading: service.stale }, mouse: mouse.view(), mouseStatus: mouse.status, demo: !!DEMO, version: app.getVersion(), update: updater.status }),
+  settings: (patch) => saveSettings(Object.fromEntries(Object.entries(patch).filter(([k]) => k in DEFAULTS && !['ignored', 'pads'].includes(k)))),
+  hello: () => ({ settings, status: service.status, state: service.state && { ...service.view(), loading: service.stale }, mouse: mouse.view(), pads: pads.view(), mouseStatus: mouse.status, demo: !!DEMO, version: app.getVersion(), update: updater.status }),
 };
 
 ipcMain.handle('do', async (e, name, arg) => {
@@ -301,6 +324,7 @@ if (!DEMO && !app.requestSingleInstanceLock()) {
     mouse.on('state', (s) => { send('mouse', s); buildTray(); });
     // Le clavier d'abord : la souris ne touche pas à ce qu'il a pris.
     if (!hidError || DEMO) setTimeout(() => mouse.start(), DEMO ? 0 : 1500);
+    startPads(hid, !hidError);
     if (hidError && !DEMO) service.status = { state: 'error', message: hidError.message };
     else service.start();
     buildTray();

@@ -1,7 +1,7 @@
 'use strict';
 /* Petites briques d'interface. */
 const S = {
-  section: 'home', mouse: null, mouseStatus: { state: 'search' }, mtab: 'perf', devices: null, htab: 'menu', zone: 0, macro: { button: null, name: '', mode: 'once', steps: [], rec: false, fast: false },
+  section: 'home', mouse: null, mouseStatus: { state: 'search' }, mtab: 'perf', pads: null, ptab: 'power', edge: { slot: 'square', draft: null, busy: false }, devices: null, htab: 'menu', zone: 0, macro: { button: null, name: '', mode: 'once', steps: [], rec: false, fast: false },
   settings: null, status: { state: 'search' }, kb: null, demo: false, version: '',
   tab: 'touch', sel: new Set(), layer: 0, key: null, edit: null, palette: 'letters',
   color: [255, 90, 79], color2: [76, 155, 255], tool: 'paint', draft: null, live: {}, focus: 26,
@@ -39,6 +39,10 @@ function h(tag, props = {}, ...kids) {
 }
 
 const ERRORS = {
+  edgeusb: ['Branche la DualSense Edge avec son câble pour modifier ses profils.', 'Plug the DualSense Edge in with its cable to edit its profiles.'],
+  padkept: ['La manette n’a pas gardé ce profil. L’écran montre ce qu’elle contient vraiment.', 'The controller did not keep this profile. The screen shows what it really holds.'],
+  padusb: ['Cette manette est branchée par câble : elle ne s’éteint qu’en Bluetooth.', 'This controller is on a cable: it can only be turned off over Bluetooth.'],
+  padoff: ['Windows n’a pas réussi à éteindre cette manette. Maintiens le bouton PS dix secondes.', 'Windows could not turn this controller off. Hold the PS button for ten seconds.'],
   nomouse: ['La souris est débranchée ou endormie. Bouge-la, puis réessaie.', 'The mouse is unplugged or asleep. Move it, then try again.'],
   mousekept: ['La souris n’a pas gardé ce réglage. L’écran montre ses vraies valeurs.', 'The mouse did not keep this setting. The screen shows its real values.'],
   mouserefused: ['La souris a refusé ce réglage. Ferme le logiciel du fabricant (G HUB, Synapse…), puis réessaie.', 'The mouse refused this setting. Close the maker’s software (G HUB, Synapse…), then try again.'],
