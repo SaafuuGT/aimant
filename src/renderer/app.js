@@ -92,8 +92,17 @@ async function go(tab) {
   else if (S.section === 'mouse') { S.mtab = tab; S.macro.rec = false; } else S.tab = tab;
   S.swapPick = null;
   S.dialog = null;
+  if (tab === 'settings') loadDevices();
   liveWanted();
   render();
+}
+/** Ce qu'on voit sur l'onglet Réglages, où qu'on soit. */
+const onSettings = () => (S.section === 'home' ? S.htab : S.section === 'mouse' ? S.mtab : S.tab) === 'settings';
+async function loadDevices() {
+  const r = await window.aimant.do('devices');
+  if (!r.ok || JSON.stringify(r.ok) === JSON.stringify(S.devices)) return;
+  S.devices = r.ok;
+  if (onSettings()) render();
 }
 async function leave() {
   if (S.calib) await go('touch');
@@ -112,9 +121,11 @@ window.aimant.on('state', (kb) => {
   if (!kb) { S.calib = null; S.edit = null; S.key = null; }
   if (kb && S.key && S.edit?.type === 'simple') openKey(S.key);
   if (kb) liveWanted();
+  if (onSettings()) loadDevices();
   render();
 });
 window.aimant.on('mouse', (m) => {
+  if (onSettings()) loadDevices();
   const same = JSON.stringify(m) === JSON.stringify(S.mouse);
   S.mouse = m;
   if (S.section === 'kb') footer();

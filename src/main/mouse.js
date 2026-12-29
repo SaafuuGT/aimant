@@ -5,17 +5,25 @@
  * Les pilotes viennent de @openmouse/protocol (AGPL-3.0-or-later). Aimant n'ouvre que les
  * appareils que cette bibliothèque reconnaît par leur identifiant USB, n'écrit que sur
  * demande, et relit la souris après chaque réglage.
+ *
+ * Rien n'est demandé à la souris pendant qu'on s'en sert : une question envoyée à un
+ * récepteur sans fil en plein mouvement peut le bloquer un instant (à-coups).
  */
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const { HidInterface, groupInterfaces } = require('./hidgroup');
+const { Usb, Pacer, idOf } = require('./usb');
 const { view, readExtra, OPS, DEFAULT_STAGES, NOT_MICE } = require('./mouse-view');
 
-const SEARCH_MS = 4000;
-const SEARCH_HIDDEN_MS = 20000;
-const POLL_MS = 15000;
-const POLL_HIDDEN_MS = 180000;
+const TICK_MS = 2000;
+const POLL_MS = 30000;
+const POLL_HIDDEN_MS = 600000;
+const STILL = 2; // secondes sans toucher au PC avant de relire, fenêtre ouverte
+const STILL_HIDDEN = 10; // même chose, fenêtre fermée
+/** Récepteurs Attack Shark : seuls ces modèles acceptent des questions sans se figer (X11, Delux M600 Pro, X3, IGNIX F3 Pro). */
+const SHARK = 0x1d57;
+const SHARK_SAFE = new Set([0x55, 0x20, 0x4d, 0xbc]);
 const ASLEEP_AFTER = 2; // lectures manquées de suite avant de dire que la souris dort
 
 /** Récepteurs qui se taisent si on écoute aussi leurs autres collections. */
@@ -54,10 +62,12 @@ const matches = (f, d) => (f.vendorId === undefined || f.vendorId === d.vendorId
   && (f.usagePage === undefined || f.usagePage === d.usagePage) && (f.usage === undefined || f.usage === d.usage);
 
 class MouseService extends EventEmitter {
-  /** `busy()` : chemins HID déjà pris par le clavier. */
-  constructor({ dir = null, hid = null, demo = false, prefs = () => ({}), savePrefs = () => {}, busy = () => [] } = {}) {
+  /** `busy()` : chemins HID déjà pris par le clavier. `idle()` : secondes depuis le dernier geste sur le PC. */
+  constructor({ dir = null, hid = null, demo = false, prefs = () => ({}), savePrefs = () => {}, busy = () => [], usb = null, idle = () => Infinity } = {}) {
     super();
-    Object.assign(this, { dir, hid, demo, prefs, savePrefs, busy });
+    Object.assign(this, { dir, hid, demo, prefs, savePrefs, busy, idle });
+    this.usb = usb || new Usb(hid, { paths: () => null });
+    this.pacer = new Pacer(this.usb, { base: 6000 });
     this.status = { state: 'search' };
     this.client = null;
     this.others = [];
@@ -67,14 +77,29 @@ class MouseService extends EventEmitter {
     this.missed = 0;
   }
 
-  start() { this.stopped = false; this.#search(); }
-  async stop() { this.stopped = true; clearTimeout(this.timer); await this.#drop(); }
+  start() { this.stopped = false; this.pacer.poke(); this.#tick(); }
+  async stop() { this.stopped = true; clearTimeout(this.timer); clearTimeout(this.pollTimer); await this.#drop(); }
 
   /** Fenêtre ouverte sur la souris : on relit plus souvent. */
   setVisible(on) {
     if (this.visible === on) return;
     this.visible = on;
-    if (this.client) { if (on) this.#poll(); } else if (on) this.#search();
+    if (this.client) this.#schedule(on && Date.now() - this.readAt > POLL_MS ? 0 : undefined);
+    else if (on) { this.refused.clear(); this.pacer.poke(); }
+  }
+
+  /** Une case a changé dans Aimant : une souris décochée est rendue à Windows tout de suite. */
+  async refresh() {
+    if (this.client && this.usb.ignored().includes(this.id)) {
+      await this.#queue(() => this.#drop());
+      this.others = [];
+      this.emit('state', null);
+      this.#setStatus({ state: 'search' });
+    } else if (this.client && this.others.some((o) => this.usb.ignored().includes(o.id))) {
+      this.others = this.others.filter((o) => !this.usb.ignored().includes(o.id));
+      this.#publish();
+    }
+    this.pacer.poke();
   }
 
   #setStatus(s) { this.status = s; this.emit('status', s); }
@@ -88,26 +113,42 @@ class MouseService extends EventEmitter {
 
   view() {
     if (!this.client || !this.raw) return null;
-    return view(this.client, this.raw, this.extra, { id: this.id, presets: this.presets, others: this.others, asleep: this.missed >= ASLEEP_AFTER });
+    return view(this.client, this.raw, this.extra, { id: this.id, presets: this.presets, others: this.others, asleep: this.missed >= ASLEEP_AFTER, quiet: !!this.device?.quiet });
   }
   #publish() { this.emit('state', this.view()); }
 
   // ---- recherche --------------------------------------------------------
 
-  async #search() {
+  /** Regarde la liste des appareils (sans rien ouvrir) ; ne cherche que si elle a changé. */
+  #tick() {
     clearTimeout(this.timer);
+    if (this.stopped) return;
+    if (this.client) {
+      const here = this.demo ? null : this.usb.present();
+      if (here && this.device.parts?.length && !this.device.parts.some((p) => here.has(p.path))) this.#lost(this.device);
+    } else if (this.demo || this.pacer.due()) this.#search();
+    this.timer = setTimeout(() => this.#tick(), TICK_MS);
+    this.timer.unref?.();
+  }
+
+  async #search() {
     if (this.client || this.stopped || this.searching) return;
     this.searching = true;
+    const mark = this.demo ? null : this.usb.stamp();
+    let failed = false;
     try {
       if (this.demo) await this.#demo(); else if (this.hid) await this.#scan();
     } catch (e) {
+      failed = true;
       this.#setStatus({ state: 'error', message: e.message });
     }
     this.searching = false;
-    if (!this.client && !this.stopped) this.timer = setTimeout(() => this.#search(), this.visible ? SEARCH_MS : SEARCH_HIDDEN_MS);
+    // Une souris endormie ne répond pas : quelques essais espacés, puis on attend.
+    if (!this.demo) this.pacer.done(failed || [...this.refused.values()].some((r) => r.until !== Infinity), mark);
   }
 
   async #demo() {
+    if (this.usb.ignored().includes('3554:f58a')) return;
     const { DemoMouse } = require('./mouse-sim');
     this.device = { vendorId: 0x3554, productId: 0xf58a };
     this.client = new DemoMouse();
@@ -119,7 +160,7 @@ class MouseService extends EventEmitter {
   async #candidates() {
     const lib = await loadLibrary(this.dir);
     const taken = new Set(this.busy());
-    const all = (await this.hid.devicesAsync()).filter((d) => d.path && !KEYBOARD_VIDS.includes(d.vendorId));
+    const all = await this.usb.devices((d) => !KEYBOARD_VIDS.includes(d.vendorId) && isMouse(lib, d));
     const now = Date.now();
     const groups = groupInterfaces(all).filter((g) => g.infos.some((d) => lib.SUPPORTED_HID_FILTERS.some((f) => matches(f, d))) && !g.infos.some((d) => taken.has(d.path)));
     const present = new Set(groups.map((g) => g.key));
@@ -133,6 +174,7 @@ class MouseService extends EventEmitter {
       if (!driver) { if (!(await this.#razer(device, out))) this.refused.set(g.key, { until: Infinity, reason: 'aucun pilote' }); continue; }
       const only = ONLY_PAGE.find((r) => r.brand === driver.brand && (!r.vid || r.vid === device.vendorId));
       if (only) device.onlyPage = only.page;
+      if (device.vendorId === SHARK && driver.brand === 'Attack Shark') device.quiet = true;
       const client = driver.create(device);
       if (!client || NOT_MICE.test(client.constructor.name)) { this.refused.set(g.key, { until: Infinity, reason: 'clavier' }); continue; }
       out.push({ device, client, score: driver.score(device), brand: driver.brand });
@@ -167,6 +209,7 @@ class MouseService extends EventEmitter {
       try {
         await c.client.open?.();
         c.status = await c.client.readStatus();
+        if (c.device.quiet && SHARK_SAFE.has(c.device.heard)) { c.device.quiet = false; c.status = await c.client.readStatus(); }
         found.push(c);
       } catch (e) {
         const never = e.name === 'NotAMouseError' || /not a mouse/i.test(e.message);
@@ -185,7 +228,9 @@ class MouseService extends EventEmitter {
     }
     const choice = best.get(this.prefs().mouse) || [...best.values()].sort((a, b) => rank(b) - rank(a))[0];
     this.others = [...best].map(([id, c]) => ({ id, name: c.status.name || c.brand }));
+    if (this.stopped || this.usb.ignored().includes(idOf(choice.device))) return;
     await this.#open(choice);
+    if (this.stopped) await this.#drop();
   }
 
   async #open({ device, client }) {
@@ -195,7 +240,7 @@ class MouseService extends EventEmitter {
     this.missed = 0;
     try {
       await client.open?.();
-      await this.#read();
+      await this.#read({ full: true });
       this.#ready();
     } catch (e) {
       await this.#drop();
@@ -216,7 +261,7 @@ class MouseService extends EventEmitter {
     if (!client) return;
     // Un pilote peut attendre une réponse qui ne viendra plus.
     await Promise.race([Promise.resolve(client.close?.()).catch(() => {}), new Promise((r) => setTimeout(r, 1500).unref?.())]);
-    await device?.close?.();
+    await device?.retire?.();
   }
 
   #lost(device) {
@@ -225,39 +270,50 @@ class MouseService extends EventEmitter {
       this.others = [];
       this.#setStatus({ state: 'search' });
       this.emit('state', null);
-      this.timer = setTimeout(() => this.#search(), 700);
+      this.pacer.poke();
+      clearTimeout(this.timer);
+      if (!this.stopped) this.timer = setTimeout(() => this.#tick(), 700);
     });
   }
 
   // ---- lecture ----------------------------------------------------------
 
-  async #read({ fresh = false } = {}) {
-    const st = await this.client.readStatus(true);
+  /** `full` : tous les réglages. Sinon le strict nécessaire (batterie, DPI actif), quand la souris le permet. */
+  async #read({ fresh = false, full = fresh } = {}) {
+    if (this.device.quiet && !this.device.mute && SHARK_SAFE.has(this.device.heard)) { this.device.quiet = false; full = true; }
+    let st;
+    try { st = await this.client.readStatus(full); } catch (e) {
+      if (this.device?.vendorId !== SHARK || !full) throw e;
+      this.device.quiet = true; // ce récepteur ne répond pas aux questions : on n'insiste pas
+      this.device.mute = true;
+      st = await this.client.readStatus();
+    }
     if (!st || !st.brand) throw new Error('Réponse illisible.');
     // La mémoire interne des Logitech est longue à lire : seulement au branchement et après un réglage.
     if (!this.extra) this.extra = await readExtra(this.client, st);
     else if (fresh && this.extra.onboard !== undefined) this.extra = await readExtra(this.client, st, this.extra);
     this.raw = st;
+    this.readAt = Date.now();
     this.missed = 0;
   }
 
-  #schedule() {
+  #schedule(ms = this.visible ? POLL_MS : POLL_HIDDEN_MS) {
     clearTimeout(this.pollTimer);
-    this.pollTimer = setTimeout(() => this.#poll(), this.visible ? POLL_MS : POLL_HIDDEN_MS);
+    this.pollTimer = setTimeout(() => this.#poll(), ms);
     this.pollTimer.unref?.();
   }
 
   #poll() {
     clearTimeout(this.pollTimer);
+    // La souris sert : on ne lui demande rien, on repassera.
+    if (!this.demo && this.idle() < (this.visible ? STILL : STILL_HIDDEN)) return this.#schedule(this.visible ? 1500 : 5000);
     return this.#queue(async () => {
       if (!this.client) return;
       const { client } = this;
       try { await this.#read(); } catch { this.missed++; }
       if (this.client !== client) return;
       this.#publish();
-      if (this.missed >= 8 && !this.visible) { // sans nouvelles depuis longtemps : on repart de zéro
-        await this.#drop(); this.emit('state', null); this.#setStatus({ state: 'search' }); this.#search();
-      } else this.#schedule();
+      this.#schedule();
     });
   }
 
@@ -290,10 +346,14 @@ class MouseService extends EventEmitter {
     await this.#queue(() => this.#drop());
     this.emit('state', null);
     this.#setStatus({ state: 'search' });
+    this.refused.clear();
     await this.#search();
   }
 
   diagnostic() { return [...this.refused].map(([key, r]) => `${key.slice(0, 40)}  ${r.reason}`); }
 }
 
-module.exports = { MouseService, loadLibrary };
+/** Marques et modèles que la bibliothèque sait régler. */
+const isMouse = (lib, d) => d.vendorId === 0x1532 || lib.SUPPORTED_HID_FILTERS.some((f) => (f.vendorId === undefined || f.vendorId === d.vendorId) && (f.productId === undefined || f.productId === d.productId));
+
+module.exports = { isMouse, MouseService, loadLibrary };

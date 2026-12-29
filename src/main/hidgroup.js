@@ -56,6 +56,8 @@ class HidInterface {
     this.listeners = new Set();
     this.opened = false;
     this.onlyPage = null;
+    this.quiet = false; // écoute seulement : rien n'est envoyé ni demandé à la souris
+    this.heard = null; // modèle annoncé par un récepteur Attack Shark
     const paths = new Map();
     for (const info of infos) paths.set(info.path, [...(paths.get(info.path) || []), info]);
     this.parts = [...paths].map(([path, list]) => {
@@ -84,6 +86,7 @@ class HidInterface {
   }
 
   async open() {
+    if (this.retired) throw new Error('Souris rendue à Windows.');
     if (this.opened) return;
     this.handles = [];
     let failure = null;
@@ -106,6 +109,7 @@ class HidInterface {
         dev.on('data', (d) => {
           const b = Buffer.from(d);
           const body = Uint8Array.from(numbered ? b.subarray(1) : b);
+          if (this.vendorId === 0x1d57 && numbered && b[0] === 3 && b[1]) this.heard = b[1];
           for (const fn of [...this.listeners]) fn({ device: this, reportId: numbered ? b[0] : 0, data: new DataView(body.buffer) });
         });
       } catch (e) { failure = e; }
@@ -123,12 +127,16 @@ class HidInterface {
     for (const { dev } of list) { try { await dev.close(); } catch { /* déjà débranchée */ } }
   }
 
+  /** Fermée pour de bon : un pilote en pleine lecture ne peut pas la rouvrir derrière nous. */
+  async retire() { this.retired = true; await this.close(); }
+
   addEventListener(type, fn) { if (type === 'inputreport') this.listeners.add(fn); }
   removeEventListener(type, fn) { if (type === 'inputreport') this.listeners.delete(fn); }
 
   /** Essaie les chemins qui déclarent ce rapport ; à défaut, tous. */
   async #through(kind, id, fn) {
     if (!this.opened) throw new Error('La souris n’est pas ouverte.');
+    if (this.quiet) throw new Error('Écoute seulement.');
     const declared = this.handles.filter((h) => h.part[kind].has(id));
     let failure = null;
     for (const h of declared.length ? declared : this.handles) {

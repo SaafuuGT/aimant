@@ -6,9 +6,13 @@ const path = require('node:path');
 const { Keyboard, view, advanced, SWAP_KEY, MODELS, VID, USAGE_PAGE, USAGE } = require('./protocol');
 const royuan = require('./royuan');
 const arbiter = require('./arbiter');
-const { BrandKeyboard, findBrand } = require('./brands');
+const { BrandKeyboard, findBrand, BRANDS } = require('./brands');
+const { Usb, Pacer, idOf } = require('./usb');
 
 const SEARCH_MS = 2500;
+/** Seules ces marques sont interrogées. Une souris inconnue n'est jamais dérangée. */
+const KEYBOARDS = new Set([VID, arbiter.VID, ...royuan.VIDS, ...BRANDS.flatMap((b) => b.vids)]);
+const isKeyboard = (d) => KEYBOARDS.has(d.vendorId);
 
 class HidTransport {
   static async open(HID, devicePath, onLost) {
@@ -50,11 +54,13 @@ class FeatureTransport {
 
 class Service extends EventEmitter {
   /** `prefs()` : { swap: { code, layer } | null, swapOrig: [], neverSleep, enabled: [4 booléens] } */
-  constructor({ dir, demo = false, hid = null, prefs = () => ({}), savePrefs = () => {} }) {
+  constructor({ dir, demo = false, hid = null, prefs = () => ({}), savePrefs = () => {}, usb = null }) {
     super();
     this.dir = dir;
     this.demo = demo;
     this.hid = hid;
+    this.usb = usb || new Usb(hid, { paths: () => null });
+    this.pacer = new Pacer(this.usb);
     this.taken = []; // chemins USB du clavier : le côté souris n'y touche pas
     this.prefs = prefs;
     this.savePrefs = savePrefs;
@@ -71,6 +77,12 @@ class Service extends EventEmitter {
 
   start() { this.#search(); }
 
+  /** Fenêtre ouverte : on retente un clavier qui n'avait pas répondu. */
+  poke() { if (!this.kb) this.pacer.poke(); }
+
+  /** Case décochée dans Aimant : le clavier est rendu à Windows tout de suite. */
+  refresh() { if (this.kb && this.usbId && this.usb.ignored().includes(this.usbId)) this.#lost(); }
+
   stop() { clearTimeout(this.timer); clearTimeout(this.saveTimer); this.live = false; return this.chain.then(() => this.kb?.close()).catch(() => {}); }
 
   /** Une seule commande à la fois sur le câble. */
@@ -85,8 +97,14 @@ class Service extends EventEmitter {
   async #search() {
     clearTimeout(this.timer);
     if (this.kb || this.stopped) return;
+    const again = () => { this.timer = setTimeout(() => this.#search(), SEARCH_MS); };
+    if (!this.demo && !this.pacer.due()) return again();
+    const mark = this.usb.stamp();
+    let retry = false;
     try {
       if (this.demo) {
+        this.usbId = { monsgeek: '3151:5030', polar: '371c:a001' }[this.demo] || '1ca2:161a';
+        if (this.usb.ignored().includes(this.usbId)) return again();
         if (this.demo === 'monsgeek') {
           const { RoyuanSim } = require('./royuan-sim');
           const sim = new RoyuanSim({ animate: true });
@@ -102,8 +120,8 @@ class Service extends EventEmitter {
         await this.#attach(new SimTransport({ animate: true }), 5658);
         return;
       }
-      const all = await this.hid.devicesAsync();
-      const take = (d) => { this.taken = all.filter((x) => x.vendorId === d.vendorId && x.productId === d.productId).map((x) => x.path); };
+      const all = await this.usb.devices(isKeyboard);
+      const take = (d) => { this.usbId = idOf(d); this.taken = all.filter((x) => x.vendorId === d.vendorId && x.productId === d.productId).map((x) => x.path); };
       this.taken = [];
       // Famille SparkLink (RK C61 et cousins) : le C61 d'abord s'il y en a plusieurs.
       const spark = all.filter((d) => d.vendorId === VID && d.usagePage === USAGE_PAGE && d.usage === USAGE);
@@ -140,13 +158,16 @@ class Service extends EventEmitter {
         await this.#attach(kb, found.device.productId, kb);
         return;
       }
+      retry = !!ry.length;
       if (ry.length) this.#setStatus({ state: 'dongle', product: ry[0].product });
       else if (this.status.state !== 'search') this.#setStatus({ state: 'search' });
     } catch (e) {
+      retry = true;
       if (e.code === 'unsupported') this.#setStatus({ state: 'unsupported', message: e.message });
       else this.#setStatus({ state: 'error', message: e.message });
     }
-    this.timer = setTimeout(() => this.#search(), SEARCH_MS);
+    this.pacer.done(retry, mark);
+    again();
   }
 
   #attachArbiter(transport, pid) {
@@ -214,6 +235,7 @@ class Service extends EventEmitter {
     kb.close();
     this.#setStatus({ state: 'search' });
     this.emit('state', null);
+    this.pacer.poke();
     this.timer = setTimeout(() => this.#search(), 800);
   }
 
@@ -441,4 +463,4 @@ class Service extends EventEmitter {
   }
 }
 
-module.exports = { Service };
+module.exports = { Service, isKeyboard };

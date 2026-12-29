@@ -461,12 +461,32 @@ function updateText() {
 
 /* ---- Réglages ----------------------------------------------------------- */
 
+const DEVICE_KINDS = { keyboard: ['Clavier', 'Keyboard'], mouse: ['Souris', 'Mouse'], pad: ['Manette', 'Controller'], other: ['Autre', 'Other'] };
+/** Une case par appareil. Décoché, Aimant ne l'ouvre plus du tout. */
+function devicesPanel() {
+  const list = S.devices;
+  return h('section', { class: 'panel devices' }, h('h2', {}, L('Appareils gérés par Aimant', 'Devices handled by Aimant')),
+    h('p', { class: 'hint' }, L('Décoche un appareil pour qu’Aimant n’y touche plus du tout : utile s’il a des à-coups, ou si un autre logiciel s’en occupe. Ses réglages actuels ne changent pas.', 'Untick a device and Aimant leaves it completely alone: handy if it stutters, or if another app handles it. Its current settings do not change.')),
+    !list ? h('p', { class: 'hint' }, L('Recherche…', 'Searching…')) : !list.length ? h('p', { class: 'hint' }, L('Aucun appareil reconnu n’est branché.', 'No supported device is plugged in.'))
+      : h('div', { class: 'ticks' }, list.map((d) => h('label', { class: 'tick' },
+        h('input', { type: 'checkbox', checked: d.on, 'data-fid': `dev:${d.id}`, onchange: async (e) => {
+          const on = e.target.checked;
+          if (await act('device', { id: d.id, kind: d.kind, name: d.name, on }, { quiet: true }) === undefined) return;
+          toast(on ? L(`${d.name || 'Appareil'} : de nouveau géré par Aimant.`, `${d.name || 'Device'}: handled by Aimant again.`) : L(`${d.name || 'Appareil'} : Aimant n’y touche plus.`, `${d.name || 'Device'}: Aimant now leaves it alone.`));
+          S.devices = list.map((x) => (x.id === d.id ? { ...x, on } : x));
+          render();
+          setTimeout(loadDevices, 3500);
+        } }),
+        h('span', {}, d.name || L('Appareil sans nom', 'Unnamed device'), h('small', {}, `${pick(DEVICE_KINDS[d.kind])}, ${d.id.toUpperCase()}${d.here ? '' : L(', pas branché', ', not plugged in')}`))))));
+}
+
 function settingsPage() {
   const s = S.settings;
   const kb = S.kb;
   const save = (p) => act('settings', p, { quiet: true });
   const line = (k, v) => [h('dt', {}, k), h('dd', {}, v)];
   return h('div', { class: 'page settings' },
+    devicesPanel(),
     h('section', { class: 'panel' }, h('h2', {}, L('Langue', 'Language')),
       h('label', { class: 'field' }, L('Langue de l’application', 'App language'), h('select', { 'data-fid': 'lang', onchange: (e) => save({ lang: e.target.value }) }, [['fr', 'Français'], ['en', 'English']].map(([v, t]) => h('option', { value: v, selected: s.lang === v }, t)))),
       h('label', { class: 'field' }, L('Lettres affichées sur les touches', 'Letters shown on the keys'), h('select', { 'data-fid': 'leg', onchange: (e) => save({ legends: e.target.value }) }, [['azerty', 'AZERTY (français)'], ['qwerty', 'QWERTY (US)'], ['qwertz', 'QWERTZ (Deutsch)'], ['es', 'QWERTY (español)']].map(([v, t]) => h('option', { value: v, selected: s.legends === v }, t)))),

@@ -180,14 +180,14 @@ function lightView(client, st) {
   return list.length ? list : null;
 }
 
-function view(client, st, x, { id, presets, others, asleep }) {
-  const ready = st.ui?.settingsReady !== false && !st.ui?.receiverOnly && !asleep;
+function view(client, st, x, { id, presets, others, asleep, quiet = false }) {
+  const ready = !quiet && st.ui?.settingsReady !== false && !st.ui?.receiverOnly && !asleep;
   const ui = st.ui || {};
   const rates = uniq(st.supportedPollingRates?.length ? st.supportedPollingRates : x.rates);
   const charging = /^Charging|^Almost/.test(st.batteryState);
   const base = {
     id, others, brand: st.brand, name: ui.receiverOnly ? st.brand : (st.name.startsWith(st.brand) || st.name.includes(st.brand) || family(st) === 'demo' ? st.name : `${st.brand} ${st.name}`),
-    firmware: (st.firmware || []).filter(Boolean).join(', ') || null, asleep: !!asleep || !!ui.receiverOnly, ready,
+    firmware: (st.firmware || []).filter(Boolean).join(', ') || null, asleep: !!asleep || !!ui.receiverOnly, ready, quiet,
     wireless: st.connectionType ? st.connectionType === 'Wireless' : null,
     battery: Number.isFinite(st.batteryPercent) ? { percent: Math.max(0, Math.min(100, Math.round(st.batteryPercent))), charging, full: st.batteryState === 'Full' } : null,
     spare: st.spareBattery ? { percent: st.spareBattery.percent } : null,

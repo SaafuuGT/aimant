@@ -31,6 +31,10 @@ Aimant montre seulement ce que ta souris sait faire :
 
 Marques reconnues, selon les modèles : Logitech, Razer, ATK, VGN, VXE, Pulsar, SteelSeries, Corsair, Glorious, Lamzu, WLmouse, Attack Shark, Endgame Gear et d'autres. **Aucune n'a encore été essayée sur une vraie souris** : les essais se font sur des souris simulées.
 
+Aimant ne pose aucune question à la souris pendant que tu t'en sers. Pour les récepteurs Attack Shark, il écoute seulement, sauf sur les modèles vérifiés : les interroger provoque des à-coups.
+
+Un appareil te pose problème, ou un autre logiciel s'en occupe ? Décoche-le dans « Réglages » : Aimant ne l'ouvrira plus.
+
 Ferme G HUB, Synapse ou le logiciel du fabricant avant de régler la souris. Certains jeux en ligne interdisent les macros.
 
 ## Bon à savoir
@@ -64,6 +68,7 @@ Chaque push sur `main` lance les tests, fabrique l'installeur et publie une vers
 | `src/main/brands.js` | autres marques |
 | `src/main/mouse.js`, `mouse-view.js` | souris : connexion, réglages |
 | `src/main/hidgroup.js` | regroupe les morceaux d'une même souris sous Windows |
+| `src/main/usb.js` | liste des appareils branchés, sans les ouvrir |
 | `src/main/updater.js` | mises à jour |
 | `src/renderer/` | interface |
 

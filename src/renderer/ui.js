@@ -1,7 +1,7 @@
 'use strict';
 /* Petites briques d'interface. */
 const S = {
-  section: 'home', mouse: null, mouseStatus: { state: 'search' }, mtab: 'perf', htab: 'menu', zone: 0, macro: { button: null, name: '', mode: 'once', steps: [], rec: false, fast: false },
+  section: 'home', mouse: null, mouseStatus: { state: 'search' }, mtab: 'perf', devices: null, htab: 'menu', zone: 0, macro: { button: null, name: '', mode: 'once', steps: [], rec: false, fast: false },
   settings: null, status: { state: 'search' }, kb: null, demo: false, version: '',
   tab: 'touch', sel: new Set(), layer: 0, key: null, edit: null, palette: 'letters',
   color: [255, 90, 79], color2: [76, 155, 255], tool: 'paint', draft: null, live: {}, focus: 26,

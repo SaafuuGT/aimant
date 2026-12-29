@@ -65,6 +65,7 @@ function mouseWaiting() {
   const m = S.mouse;
   const [title, text] = m
     ? m.asleep ? [L('La souris est en veille', 'The mouse is asleep'), L('Bouge-la pour la réveiller. Aimant la retrouve tout seul.', 'Move it to wake it up. Aimant finds it by itself.')]
+      : m.quiet ? [m.name, L('Aimant se contente d’écouter cette souris. Lui poser des questions bloque son récepteur un instant et donne des à-coups, donc ses réglages sont coupés ici : utilise le logiciel de la marque.', 'Aimant only listens to this mouse. Asking it questions freezes its receiver for a moment and makes it stutter, so its settings are off here: use the maker’s software.')]
       : [m.name, L('Aimant reconnaît cette souris, mais elle ne laisse pas lire ses réglages par cette connexion. Essaie avec le câble USB.', 'Aimant recognises this mouse, but it does not share its settings over this connection. Try the USB cable.')]
     : [L('Branche ta souris', 'Plug in your mouse'), L('Aimant connaît beaucoup de modèles Logitech, Razer, ATK, VGN, Pulsar, SteelSeries, Corsair, Glorious, Lamzu, Attack Shark… Si la tienne est sans fil, bouge-la. Ferme aussi le logiciel du fabricant.', 'Aimant knows many models from Logitech, Razer, ATK, VGN, Pulsar, SteelSeries, Corsair, Glorious, Lamzu, Attack Shark… If yours is wireless, move it. Also close the maker’s software.')];
   return h('div', { class: 'waiting' }, mouseArt(), h('h1', {}, title), h('p', {}, text), battery(m?.battery, true), !m && diagnosticTools());
