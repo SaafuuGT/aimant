@@ -7,6 +7,9 @@ const { MouseService, isMouse, loadLibrary } = require('./mouse');
 const { PadService, isPad } = require('./pads');
 const { Usb } = require('./usb');
 const { deviceList, toggled } = require('./devices');
+const { Batteries } = require('./batteries');
+const { BatteryTray } = require('./battery-window');
+const { bluetooth } = require('./btbattery');
 const foreground = require('./foreground');
 const FACTORY = require('./factory');
 const { Updater } = require('./updater');
@@ -20,10 +23,13 @@ let win = null;
 let tray = null;
 let quitting = false;
 let calibrating = false;
+let goSettings = false;
 let service;
 let mouse;
 let usb;
 let pads;
+let batteries;
+let batteryTray;
 let settings;
 const auto = new foreground.AutoProfile();
 let updater;
@@ -32,7 +38,7 @@ const DEFAULTS = {
   v: 2, lang: null, legends: 'azerty', tray: true, minToTray: false, autostart: true, trayHintSeen: false,
   enabled: [true, true, true, true], swap: null, swapOrig: [], neverSleep: false, reopenHidden: false,
   autoSwitch: true, names: ['', '', '', ''], rules: [],
-  mouse: null, mouseDpi: {}, macros: [], ignored: [], pads: null,
+  mouse: null, mouseDpi: {}, macros: [], ignored: [], pads: null, batteries: null,
 };
 const settingsFile = () => path.join(app.getPath('userData'), 'reglages.json');
 
@@ -56,6 +62,7 @@ function saveSettings(patch) {
   fs.mkdirSync(app.getPath('userData'), { recursive: true });
   fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
   send('settings', settings);
+  batteryTray?.send('settings', settings);
   if ('autostart' in patch) applyAutostart();
   buildTray();
 }
@@ -110,12 +117,13 @@ function hintTray() {
 }
 
 const TEXT = {
-  fr: { charge: 'La batterie de la manette est presque vide.', mouse: 'Souris', open: 'Ouvrir Aimant', quit: 'Quitter', profile: 'Profil', hint: "Aimant reste ici pour changer de profil quand tu lances un jeu. Clic droit pour quitter." },
-  en: { charge: 'The controller battery is almost empty.', mouse: 'Mouse', open: 'Open Aimant', quit: 'Quit', profile: 'Profile', hint: 'Aimant stays here to switch profiles when you start a game. Right-click to quit.' },
+  fr: { charge: 'Batterie faible : pense à le recharger.', noBattery: 'Aucune batterie à afficher', hideIcon: 'Masquer cette icône', xbox: 'Manette Xbox', mouse: 'Souris', open: 'Ouvrir Aimant', quit: 'Quitter', profile: 'Profil', hint: "Aimant reste ici pour changer de profil quand tu lances un jeu. Clic droit pour quitter." },
+  en: { charge: 'Low battery: time to charge it.', noBattery: 'No battery to show', hideIcon: 'Hide this icon', xbox: 'Xbox controller', mouse: 'Mouse', open: 'Open Aimant', quit: 'Quit', profile: 'Profile', hint: 'Aimant stays here to switch profiles when you start a game. Right-click to quit.' },
 };
 const T = (k) => TEXT[settings.lang === 'fr' ? 'fr' : 'en'][k];
 
 function buildTray() {
+  batteryTray?.update(settings.tray && batteries.options.tray);
   if (!settings.tray) { tray?.destroy(); tray = null; return; }
   if (!tray) {
     tray = new Tray(nativeImage.createFromPath(asset('tray.png')));
@@ -143,11 +151,30 @@ function startPads(hid, ok) {
     hid: sim ? sim.hid : hid, usb: sim ? new Usb(sim.hid, { ignored: () => settings.ignored.map((d) => d.id), paths: () => null }) : usb,
     dir: DEMO ? null : app.getPath('userData'), prefs: () => settings, savePrefs: saveSettings, ...(DEMO ? {} : win32),
   });
-  pads.on('state', (s) => { send('pads', s); buildTray(); });
+  pads.on('state', (s) => { send('pads', s); batteries?.refresh(); buildTray(); });
   pads.on('live', (l) => send('padLive', l));
-  pads.on('low', ({ name, percent }) => { if (Notification.isSupported()) new Notification({ title: `${name} : ${percent} %`, body: T('charge'), icon: asset('icon.png') }).show(); });
   if (DEMO || ok) setTimeout(() => pads.start(), DEMO ? 0 : 2500);
   powerMonitor.on('suspend', () => pads.suspend());
+}
+
+/** Ce qu'Aimant lit lui-même : la souris et les manettes. */
+function ownBatteries() {
+  const out = [];
+  const m = mouse?.view();
+  if (m?.battery) out.push({ id: `usb:${m.id}`, mac: mouse.mac, name: m.name, kind: 'mouse', link: mouse.mac ? 'bt' : m.wireless === false ? 'usb' : 'rf', percent: m.battery.percent, charging: m.battery.charging, at: mouse.readAt });
+  const p = pads?.view();
+  for (const x of p?.pads || []) out.push({ id: `usb:${x.id}`, mac: x.mac, name: x.name, kind: 'pad', link: x.bt ? 'bt' : 'usb', percent: x.battery ? x.battery.percent : null, charging: x.battery?.charging, locked: x.bt && x.full === false });
+  for (const x of p?.xbox || []) if (!x.wired && x.level) out.push({ id: `xbox:${x.index}`, name: `${T('xbox')} ${x.index + 1}`, kind: 'pad', link: 'rf', percent: null, level: x.level });
+  return out;
+}
+
+function startBatteries() {
+  const demo = () => [['a0a0a0a0a001', 'Casque de démo', 78, true, 'headset'], ['a0a0a0a0a002', 'Écouteurs', 35, true, 'headset'], ['a0a0a0a0a003', 'Enceinte', 90, false, 'speaker']].map(([mac, name, percent, on, kind]) => ({ mac, name, percent, on, kind }));
+  batteries = new Batteries({ bluetooth: DEMO ? demo : bluetooth, own: ownBatteries, file: DEMO ? null : path.join(app.getPath('userData'), 'batteries.json'), prefs: () => settings, savePrefs: saveSettings });
+  batteryTray = new BatteryTray({ batteries, text: T, onOpen: openWindow, onQuit: () => { quitting = true; app.quit(); }, onHide: () => { batteries.set({ tray: false }); } });
+  batteries.on('state', (v) => { send('batteries', v); batteryTray.send('batteries', v); buildTray(); });
+  batteries.on('low', (d) => { if (Notification.isSupported()) new Notification({ title: `${d.name} : ${d.percent ?? 0} %`, body: T('charge'), icon: asset('icon.png') }).show(); });
+  batteries.start();
 }
 
 /** Touche de changement : le clavier envoie F24, Windows nous prévient. */
@@ -240,6 +267,12 @@ const ACTIONS = {
   mouse: ({ name, arg }) => mouse.set(name, arg),
   mouseVisible: (on) => mouse.setVisible(!!on),
   pad: (patch) => pads.set(patch),
+  batteries: (patch) => batteries.set(patch),
+  batteryRefresh: () => { batteries.refresh(); mouse.soon(); },
+  batteryHello: () => ({ lang: settings.lang, view: batteries.view() }),
+  batterySize: (n) => batteryTray.size(n),
+  batteryClose: () => batteryTray.hide(),
+  batterySettings: () => { batteryTray.hide(); goSettings = !win; openWindow(); if (!goSettings) send('goto', 'settings'); },
   padOff: (key) => pads.off(String(key)),
   padSlot: ({ key, slot, patch }) => pads.setSlot({ key, slot, patch }),
   padRestore: ({ key, slot }) => pads.restoreSlot({ key, slot }),
@@ -289,12 +322,16 @@ const ACTIONS = {
   openRepo: () => shell.openExternal(require('../../package.json').homepage),
   diagnostic: async () => { const d = await service.diagnostic(); return { ...d, mouse: mouse.diagnostic() }; },
   windowsLanguage: () => shell.openExternal('ms-settings:regionlanguage'),
-  settings: (patch) => saveSettings(Object.fromEntries(Object.entries(patch).filter(([k]) => k in DEFAULTS && !['ignored', 'pads'].includes(k)))),
-  hello: () => ({ settings, status: service.status, state: service.state && { ...service.view(), loading: service.stale }, mouse: mouse.view(), pads: pads.view(), mouseStatus: mouse.status, demo: !!DEMO, version: app.getVersion(), update: updater.status }),
+  settings: (patch) => saveSettings(Object.fromEntries(Object.entries(patch).filter(([k]) => k in DEFAULTS && !['ignored', 'pads', 'batteries'].includes(k)))),
+  hello: () => { const goto = goSettings ? 'settings' : null; goSettings = false; return { ...hello(), goto }; },
 };
+const hello = () => ({ settings, status: service.status, state: service.state && { ...service.view(), loading: service.stale }, mouse: mouse.view(), pads: pads.view(), mouseStatus: mouse.status, demo: !!DEMO, version: app.getVersion(), update: updater.status, batteries: batteries.view() });
+/** Ce que la petite fenêtre des batteries a le droit de demander. */
+const POPUP = ['pad', 'batteries', 'batteryRefresh', 'batteryHello', 'batterySize', 'batteryClose', 'batterySettings'];
 
 ipcMain.handle('do', async (e, name, arg) => {
-  if (e.sender !== win?.webContents || !Object.hasOwn(ACTIONS, name)) return { error: 'refusé' };
+  const small = batteryTray?.owns(e.sender) && POPUP.includes(name);
+  if ((!small && e.sender !== win?.webContents) || !Object.hasOwn(ACTIONS, name)) return { error: 'refusé' };
   try {
     return { ok: await ACTIONS[name](arg) };
   } catch (err) {
@@ -308,7 +345,7 @@ if (!DEMO && !app.requestSingleInstanceLock()) {
   app.setAppUserModelId('fr.aimant.app');
   app.on('second-instance', openWindow);
   app.on('window-all-closed', () => {});
-  app.on('before-quit', () => { quitting = true; });
+  app.on('before-quit', () => { quitting = true; if (batteryTray) batteryTray.quitting = true; });
   app.whenReady().then(() => {
     loadSettings();
     let hid = null;
@@ -321,12 +358,14 @@ if (!DEMO && !app.requestSingleInstanceLock()) {
     service.on('live', (t) => send('live', t));
     mouse = new MouseService({ usb, idle: () => powerMonitor.getSystemIdleTime(), dir: app.getPath('userData'), demo: !!DEMO, hid, prefs: () => settings, savePrefs: saveSettings, busy: () => service.taken });
     mouse.on('status', (s) => send('mouseStatus', s));
-    mouse.on('state', (s) => { send('mouse', s); buildTray(); });
+    mouse.on('state', (s) => { send('mouse', s); batteries?.refresh(); buildTray(); });
     // Le clavier d'abord : la souris ne touche pas à ce qu'il a pris.
     if (!hidError || DEMO) setTimeout(() => mouse.start(), DEMO ? 0 : 1500);
     startPads(hid, !hidError);
     if (hidError && !DEMO) service.status = { state: 'error', message: hidError.message };
     else service.start();
+    buildTray(); // l'icône d'Aimant d'abord : Windows retient la place de chacune
+    startBatteries();
     buildTray();
     watchForeground();
     listenSwap();

@@ -163,17 +163,15 @@ test('Edge : écrire, relire, revenir à l’origine', async () => {
   await svc.stop();
 });
 
-test('Manette prise par un autre logiciel, débranchée, batterie faible', async () => {
+test('Manette prise par un autre logiciel, puis débranchée', async () => {
   const sim = simPads(['ds5']);
   sim.locked = true;
   const svc = new PadService({ hid: sim.hid });
   svc.start();
   await until(() => svc.view().locked === 'DualSense');
   sim.locked = false;
-  sim.battery.ds5 = 0x01;
-  const low = new Promise((r) => { svc.on('low', r); });
   svc.setVisible(true);
-  assert.deepEqual(await low, { name: 'DualSense', percent: 15 });
+  await until(() => svc.view().pads[0]?.battery);
   assert.equal(svc.view().locked, null);
   sim.unplug('ds5');
   await until(() => svc.pads.size === 0);

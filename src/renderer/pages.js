@@ -461,6 +461,17 @@ function updateText() {
 
 /* ---- Réglages ----------------------------------------------------------- */
 
+function batteryPanel() {
+  const o = S.batteries?.options;
+  if (!o) return null;
+  const put = (patch) => act('batteries', patch);
+  return h('section', { class: 'panel form' }, h('h2', {}, 'Batteries'),
+    toggle(L('Icône de batterie près de l’horloge', 'Battery icon near the clock'), o.tray, (tray) => put({ tray }), S.settings.tray ? L('Montre l’appareil le plus bas. Clique dessus pour voir tous les autres, les trier ou en masquer.', 'Shows the lowest device. Click it to see all the others, sort them or hide some.') : L('Active d’abord « Rester près de l’horloge ».', 'Turn on “Stay near the clock” first.')),
+    toggle(L('Garder les appareils éteints dans la liste', 'Keep turned-off devices in the list'), o.off, (off) => put({ off }), L('En gris, avec leur dernier niveau connu.', 'Greyed out, with their last known level.')),
+    h('label', { class: 'field' }, L('Prévenir quand un appareil descend à', 'Warn when a device drops to'), h('select', { 'data-fid': 'batalert', onchange: (e) => put({ alert: +e.target.value }) }, [0, 10, 15, 20, 25, 30].map((n) => h('option', { value: n, selected: n === o.alert }, n ? `${n} %` : L('Jamais', 'Never'))))),
+    h('p', { class: 'hint' }, L('Windows cache les nouvelles icônes derrière la flèche ^ : fais glisser celle-ci à côté du Wi-Fi pour la garder visible.', 'Windows hides new icons behind the ^ arrow: drag this one next to the Wi-Fi icon to keep it visible.')));
+}
+
 const DEVICE_KINDS = { keyboard: ['Clavier', 'Keyboard'], mouse: ['Souris', 'Mouse'], pad: ['Manette', 'Controller'], other: ['Autre', 'Other'] };
 /** Une case par appareil. Décoché, Aimant ne l'ouvre plus du tout. */
 function devicesPanel() {
@@ -487,6 +498,7 @@ function settingsPage() {
   const line = (k, v) => [h('dt', {}, k), h('dd', {}, v)];
   return h('div', { class: 'page settings' },
     devicesPanel(),
+    batteryPanel(),
     h('section', { class: 'panel' }, h('h2', {}, L('Langue', 'Language')),
       h('label', { class: 'field' }, L('Langue de l’application', 'App language'), h('select', { 'data-fid': 'lang', onchange: (e) => save({ lang: e.target.value }) }, [['fr', 'Français'], ['en', 'English']].map(([v, t]) => h('option', { value: v, selected: s.lang === v }, t)))),
       h('label', { class: 'field' }, L('Lettres affichées sur les touches', 'Letters shown on the keys'), h('select', { 'data-fid': 'leg', onchange: (e) => save({ legends: e.target.value }) }, [['azerty', 'AZERTY (français)'], ['qwerty', 'QWERTY (US)'], ['qwertz', 'QWERTZ (Deutsch)'], ['es', 'QWERTY (español)']].map(([v, t]) => h('option', { value: v, selected: s.legends === v }, t)))),

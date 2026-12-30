@@ -66,9 +66,8 @@ function padPowerPage() {
         choice(L('Éteindre sans activité depuis', 'Turn off after no activity for'), o.off, [0, 5, 10, 15, 30, 60], (v) => (v ? `${v} min` : L('Jamais', 'Never')), (off) => pset({ off })),
         h('p', { class: 'hint' }, L('En Bluetooth seulement. Un bouton, une gâchette, un stick ou le pavé tactile compte comme une activité.', 'Bluetooth only. A button, trigger, stick or touchpad counts as activity.')),
         toggle(L('Éteindre quand le PC se met en veille', 'Turn off when the PC goes to sleep'), o.sleepOff, (sleepOff) => pset({ sleepOff }))),
-      sony && h('section', { class: 'panel form' }, h('h2', {}, L('Batterie', 'Battery')),
-        toggle(L('Prévenir à 15 %', 'Warn at 15%'), o.warn, (warn) => pset({ warn }), L('Une notification Windows, une seule fois.', 'One Windows notification, only once.')),
-        (simple || o.full) && toggle(L('Voir la batterie en Bluetooth même sans Steam', 'Show the battery over Bluetooth even without Steam'), o.full, (full) => pset({ full }), L('Passe la manette en mode complet, comme le fait Steam. Un vieux jeu lancé sans Steam peut alors ne plus la voir jusqu’à ce que tu la reconnectes.', 'Switches the controller to full mode, as Steam does. An older game started without Steam may stop seeing it until you reconnect it.'))),
+      (simple || o.full) && h('section', { class: 'panel form' }, h('h2', {}, L('Batterie', 'Battery')),
+         toggle(L('Voir la batterie en Bluetooth même sans Steam', 'Show the battery over Bluetooth even without Steam'), o.full, (full) => pset({ full }), L('Passe la manette en mode complet, comme le fait Steam. Un vieux jeu lancé sans Steam peut alors ne plus la voir jusqu’à ce que tu la reconnectes.', 'Switches the controller to full mode, as Steam does. An older game started without Steam may stop seeing it until you reconnect it.'))),
       h('section', { class: 'panel' }, h('h2', {}, 'Steam'), h('p', { class: 'hint' }, L('Aimant ne change ni les touches, ni les lumières, ni les vibrations de la manette, et ne crée pas de manette virtuelle. Steam garde la main sur tout ça.', 'Aimant does not change the controller’s buttons, lights or rumble, and creates no virtual controller. Steam stays in charge of all that.')))));
 }
 

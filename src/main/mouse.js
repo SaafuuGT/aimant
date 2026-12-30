@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { HidInterface, groupInterfaces } = require('./hidgroup');
 const { Usb, Pacer, idOf } = require('./usb');
+const { macOf } = require('./btbattery');
 const { view, readExtra, OPS, DEFAULT_STAGES, NOT_MICE } = require('./mouse-view');
 
 const TICK_MS = 2000;
@@ -297,6 +298,12 @@ class MouseService extends EventEmitter {
     this.missed = 0;
   }
 
+  /** Adresse Bluetooth, si la souris est branchée comme ça. */
+  get mac() { return macOf(this.device?.parts?.[0]?.path || ''); }
+
+  /** Relire dès que la souris est posée (bouton « Actualiser »). */
+  soon() { if (this.client) { this.hurry = true; this.#schedule(1500); } }
+
   #schedule(ms = this.visible ? POLL_MS : POLL_HIDDEN_MS) {
     clearTimeout(this.pollTimer);
     this.pollTimer = setTimeout(() => this.#poll(), ms);
@@ -306,7 +313,8 @@ class MouseService extends EventEmitter {
   #poll() {
     clearTimeout(this.pollTimer);
     // La souris sert : on ne lui demande rien, on repassera.
-    if (!this.demo && this.idle() < (this.visible ? STILL : STILL_HIDDEN)) return this.#schedule(this.visible ? 1500 : 5000);
+    if (!this.demo && this.idle() < (this.visible || this.hurry ? STILL : STILL_HIDDEN)) return this.#schedule(this.visible || this.hurry ? 1500 : 5000);
+    this.hurry = false;
     return this.#queue(async () => {
       if (!this.client) return;
       const { client } = this;

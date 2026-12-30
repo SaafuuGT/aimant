@@ -27,6 +27,7 @@ function simPads(kinds = ['edge', 'ds5'], { animate = false, full = true, rate =
     async write(b) { sim.wrote.push({ kind: this.kind, b: Buffer.from(b) }); if (this.kind !== 'edge') sim.full = true; return b.length; }
     async getFeatureReport(id, n) {
       sim.reads++;
+      if (id === 9 || id === 0x12) return Buffer.concat([Buffer.from([id, 6, 5, 4, 3, 2, 1]), Buffer.alloc(n - 7)]);
       if (id === 5 || id === 2) { sim.full = true; return Buffer.alloc(n); }
       const slot = Object.keys(SLOTS).find((k) => id >= SLOTS[k].read && id < SLOTS[k].read + 3);
       const b = Buffer.from(sim.slots[slot][id - SLOTS[slot].read]);

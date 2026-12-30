@@ -48,6 +48,12 @@ Ferme G HUB, Synapse ou le logiciel du fabricant avant de régler la souris. Cer
 
 Les manettes n'ont encore été essayées que sur des modèles simulés. Avant la première modification d'un profil Edge, Aimant garde une copie : « Remettre d'origine ».
 
+## Batteries
+
+Une icône près de l'horloge montre l'appareil le plus bas. Un clic ouvre la liste : casques, écouteurs, enceintes, souris, manettes. Tu peux la trier (plus basse d'abord, par nom, ou à la main en glissant), masquer des appareils et choisir à quel niveau être prévenu.
+
+Pour le Bluetooth, Aimant lit le niveau que Windows connaît déjà, sans contacter l'appareil. Si Windows n'affiche pas de pourcentage dans ses Paramètres, Aimant ne peut pas le montrer non plus.
+
 ## Bon à savoir
 
 À la première lecture, Aimant garde une copie de chaque profil du clavier : « Profils », puis « Revenir à la première sauvegarde ». Chaque réglage envoyé est relu.
@@ -79,6 +85,8 @@ Chaque push sur `main` lance les tests, fabrique l'installeur et publie une vers
 | `src/main/brands.js` | autres marques |
 | `src/main/mouse.js`, `mouse-view.js` | souris : connexion, réglages |
 | `src/main/pads.js`, `dualsense.js`, `winpads.js` | manettes |
+| `src/main/batteries.js`, `btbattery.js` | toutes les batteries, lecture du Bluetooth par Windows |
+| `src/main/battery-window.js`, `battery-icon.js` | icône près de l'horloge et petite fenêtre |
 | `src/main/hidgroup.js` | regroupe les morceaux d'une même souris sous Windows |
 | `src/main/usb.js` | liste des appareils branchés, sans les ouvrir |
 | `src/main/updater.js` | mises à jour |

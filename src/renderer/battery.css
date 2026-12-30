@@ -1,0 +1,30 @@
+@font-face { font-family: Archivo; src: url(fonts/archivo-latin-wdth-normal.woff2) format('woff2'); font-weight: 100 900; font-stretch: 62% 125%; }
+:root { --fond: #1b2029; --panneau: #252c38; --creux: #161a22; --relief: #394357; --texte: #ebeff6; --sourdine: #a2aec2; --nord: #ff6155; --sud: #58a2ff; color-scheme: dark; }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--fond); color: var(--texte); font: 400 14px/1.4 Archivo, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; user-select: none; overflow: hidden; }
+#pop { display: flex; flex-direction: column; max-height: 100%; border: 1px solid var(--relief); }
+button, select { font: inherit; color: inherit; }
+button { background: none; border: 0; border-radius: 4px; cursor: pointer; }
+:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.top { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 16px; }
+.top h1 { font-size: 16px; font-weight: 650; font-stretch: 110%; flex: 1; }
+.top select { background: var(--creux); border: 1px solid var(--relief); border-radius: 4px; padding: 3px 6px; font-size: 13px; min-height: 28px; }
+.ico { display: grid; place-items: center; width: 30px; height: 28px; color: var(--sourdine); } .ico:hover { background: var(--relief); color: var(--texte); }
+svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.list { overflow: auto; padding: 0 8px 8px; }
+.dev { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; padding: 11px 10px 12px 6px; border-radius: 6px; cursor: grab; }
+.dev:hover, .dev:focus-within { background: var(--panneau); }
+.dev.dragging { opacity: .35; } .dev.over::before, .dev.after::before { content: ''; position: absolute; inset: -1px 8px auto; height: 2px; background: var(--texte); } .dev.after::before { inset: auto 8px -1px; }
+.dev .kind { width: 34px; height: 34px; color: var(--texte); }
+.name { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+small { color: var(--sourdine); font-size: 12.5px; }
+.val { font-size: 22px; font-weight: 650; font-stretch: 105%; text-align: right; } .val em { font-style: normal; font-size: 13px; font-weight: 450; margin-left: 2px; color: var(--sourdine); } .val.word { font-size: 15px; }
+.bar { grid-column: 2 / -1; height: 5px; margin-top: 7px; border-radius: 2px; background: var(--creux); overflow: hidden; } .bar i { display: block; height: 100%; width: var(--p); background: var(--sud); }
+.low .bar i { background: var(--nord); } .low .val { color: #ff8a80; }
+.off .kind, .off .name, .off .val { color: var(--sourdine); font-weight: 450; } .off .bar i { background: var(--relief); }
+.hide { display: none; position: absolute; right: 82px; top: 14px; padding: 3px 10px; font-size: 13px; background: var(--relief); } .dev:hover .hide, .dev:focus-within .hide { display: block; } .hide:hover { background: #46526a; }
+.note { grid-column: 2 / -1; display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 6px; } .note button, .masked button { background: var(--relief); padding: 3px 10px; font-size: 13px; flex: none; } .note button:hover, .masked button:hover { background: #46526a; }
+.empty { padding: 14px 16px 22px; color: var(--sourdine); }
+.foot { border-top: 1px solid var(--creux); } .foot > button { width: 100%; padding: 9px 16px; text-align: left; color: var(--sourdine); font-size: 13px; border-radius: 0; } .foot > button:hover { background: var(--panneau); color: var(--texte); }
+.masked { display: grid; gap: 4px; padding: 0 16px 12px; max-height: 170px; overflow: auto; } .masked div { display: flex; align-items: center; justify-content: space-between; gap: 10px; } .masked span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

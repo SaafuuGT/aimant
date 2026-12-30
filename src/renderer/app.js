@@ -141,6 +141,8 @@ window.aimant.on('status', (s) => { S.status = s; if (!S.kb && ['home', 'kb'].in
 window.aimant.on('settings', (s) => { S.settings = s; render(); });
 window.aimant.on('live', onLive);
 window.aimant.on('padLive', onPadLive);
+window.aimant.on('goto', () => { S.htab = 'settings'; enter('home'); loadDevices(); });
+window.aimant.on('batteries', (b) => { const same = JSON.stringify(b.options) === JSON.stringify(S.batteries?.options); S.batteries = b; if (onSettings() && !same) render(); });
 window.aimant.on('pads', (p) => {
   const same = JSON.stringify(p) === JSON.stringify(S.pads);
   const before = edgePad()?.edge.slots;
@@ -155,7 +157,8 @@ window.aimant.on('max', (m) => { S.max = m; render(); });
 
 (async () => {
   const r = (await window.aimant.do('hello')).ok;
-  Object.assign(S, { settings: r.settings, status: r.status, kb: r.state, mouse: r.mouse, pads: r.pads, mouseStatus: r.mouseStatus, demo: r.demo, version: r.version, update: r.update });
+  Object.assign(S, { settings: r.settings, status: r.status, kb: r.state, mouse: r.mouse, pads: r.pads, batteries: r.batteries, mouseStatus: r.mouseStatus, demo: r.demo, version: r.version, update: r.update });
+  if (r.goto) { S.htab = 'settings'; loadDevices(); }
   watchers();
   render();
 })();

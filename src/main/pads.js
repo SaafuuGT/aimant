@@ -18,9 +18,8 @@ const LISTEN_MS = 400;
 const EVERY_MS = 5000; // écoute, si l'extinction automatique est active
 const EVERY_SLOW_MS = 60000; // sinon, juste la batterie
 const LIVE_MS = 40;
-const LOW = 15;
 
-const DEFAULTS = { off: 0, sleepOff: false, warn: true, full: false, soften: 0, left: { mode: 'off', start: 2, force: 4 }, right: { mode: 'off', start: 2, force: 4 } };
+const DEFAULTS = { off: 0, sleepOff: false, full: false, soften: 0, left: { mode: 'off', start: 2, force: 4 }, right: { mode: 'off', start: 2, force: 4 } };
 const isSony = (d) => d.vendorId === ds.SONY && !!ds.MODELS[d.productId];
 /** Manettes que Windows voit comme des Xbox (chemin en « IG_ »), sauf celles de Valve. */
 const isXbox = (d) => d.vendorId !== 0x28de && /&IG_/i.test(d.path || '');
@@ -49,7 +48,7 @@ class PadService extends EventEmitter {
   view() {
     return {
       pads: [...this.pads.values()].map((p) => ({
-        key: p.key, id: p.id, name: p.name, bt: p.bt, battery: p.battery, full: p.full, ds5: !!p.model.ds5,
+        key: p.key, id: p.id, mac: p.mac, name: p.name, bt: p.bt, battery: p.battery, full: p.full, ds5: !!p.model.ds5,
         edge: p.model.edge ? { usb: !p.bt, slots: p.slots && Object.fromEntries(Object.entries(p.slots).map(([k, v]) => [k, { ...ds.slotView(v), changed: !!p.origin && !ds.sameSlot(v, p.origin[k]) }])), error: p.slotError || null } : null,
       })),
       xbox: this.others, locked: this.locked, options: this.options,
@@ -128,12 +127,22 @@ class PadService extends EventEmitter {
       serial: String(info.serialNumber || '').replace(/[^0-9a-f]/gi, '').toLowerCase(),
     };
     dev.on('error', () => this.#close(p, true));
+    p.mac = p.serial.length === 12 ? p.serial : p.bt ? null : await this.#address(p);
     this.pads.set(p.key, p);
     p.onData = (d) => this.#heard(p, Buffer.from(d));
     if (p.bt && this.options.full) await this.#fullMode(p);
     if (!p.bt && this.#wanted()) await this.#send(p).catch(() => {});
     if (model.edge && !p.bt) this.#queue(() => this.#readSlots(p)).then(() => this.#publish()).catch(() => {});
     this.#publish();
+  }
+
+  /** Par câble, la manette donne son adresse Bluetooth : c'est la même manette, avec ou sans fil. */
+  async #address(p) {
+    try {
+      const b = Buffer.from(await p.dev.getFeatureReport(p.model.ds5 ? 0x09 : 0x12, p.model.ds5 ? 20 : 16));
+      const mac = Buffer.from(b.subarray(1, 7)).reverse().toString('hex');
+      return b.length >= 7 && !/^0*$/.test(mac) ? mac : null;
+    } catch { return null; }
   }
 
   async #close(p, lost = false) {
@@ -165,8 +174,6 @@ class PadService extends EventEmitter {
     if (s.battery && JSON.stringify(s.battery) !== JSON.stringify(p.battery)) {
       p.battery = s.battery;
       change = true;
-      if (s.battery.percent > LOW + 10 || s.battery.charging) p.warned = false;
-      if (this.options.warn && !p.warned && !s.battery.charging && !s.battery.full && s.battery.percent <= LOW) { p.warned = true; this.emit('low', { name: p.name, percent: s.battery.percent }); }
     }
     if (change) this.#publish();
     if (this.visible && this.now() - (p.shown || 0) >= LIVE_MS) { p.shown = this.now(); this.emit('live', { key: p.key, l2: s.l2, r2: s.r2 }); }
@@ -191,7 +198,7 @@ class PadService extends EventEmitter {
     const next = { ...o };
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'off' && [0, 5, 10, 15, 30, 60].includes(v)) next.off = v;
-      else if (['sleepOff', 'warn', 'full'].includes(k)) next[k] = !!v;
+      else if (['sleepOff', 'full'].includes(k)) next[k] = !!v;
       else if (k === 'soften' && Number.isInteger(v) && v >= 0 && v <= 7) next.soften = v;
       else if (k === 'left' || k === 'right') { const t = { ...o[k], ...v }; if (t.mode === 'click') t.start = Math.min(7, Math.max(2, t.start)); ds.trigger(t); next[k] = { mode: t.mode, start: t.start, force: t.force }; } else throw fail('valeur');
     }
