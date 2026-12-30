@@ -147,10 +147,18 @@ class RoyuanKeyboard {
     for (let n = 0; n < 5; n++) {
       const wait = this.gap * (n + 1);
       await this.send(cmd, data, { wait });
-      const d = Buffer.from(await this.t.receive());
+      let d = Buffer.from(await this.t.receive());
+      let late = n > 0;
+      // Un bloc identique au précédent est peut-être la réponse d'avant, pas encore remplacée : on relit.
+      if (raw && this.last?.equals(d)) {
+        await sleep(wait);
+        const again = Buffer.from(await this.t.receive());
+        if (!again.equals(d)) { late = true; d = again; }
+      }
       const ok = raw ? !(d[0] === cmd && data.every((v, i) => d[i + 1] === v)) : d[0] === cmd;
       if (!ok) continue;
-      if (n) this.gap = Math.min(wait, 100); // clavier plus lent que prévu : on garde son rythme
+      if (late) this.gap = Math.min(Math.round(Math.max(wait, this.gap) * 1.5), 100); // clavier plus lent que prévu : on garde son rythme, avec de la marge
+      this.last = d;
       return d;
     }
     throw new KeyboardError('timeout', `Le clavier ne répond pas (commande ${cmd}).`);

@@ -190,3 +190,17 @@ test('MonsGeek : service complet par USB, récepteur sans fil écarté', async (
   await svc.stop();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('MonsGeek : une réponse en retard n’est jamais prise pour la suivante', async () => {
+  const { kb, s, sim } = await open();
+  const right = await kb.readFn();
+  const keys = await kb.pages(0x8a, 8, (i) => [s.profile, 0xff, i, 0]);
+  for (let turn = 0; turn < 3; turn++) {
+    sim.lag = 30;
+    kb.gap = 20; // le rythme retenu ne suffit plus
+    assert.deepEqual(await kb.pages(0x8a, 8, (i) => [s.profile, 0xff, i, 0]), keys);
+    kb.gap = 20;
+    assert.deepEqual(await kb.readFn(), right);
+  }
+  assert.ok(kb.gap > 20, 'et le rythme s’adapte');
+});
