@@ -46,16 +46,17 @@ function group(nodes) {
   for (const n of nodes) {
     const mac = macOf(n.id);
     if (!mac) continue;
-    const d = all.get(mac) || { mac, name: null, main: false, percent: null, fresh: false, on: false, kind: null };
+    const d = all.get(mac) || { mac, name: null, main: false, percent: null, fresh: false, on: false, kind: null, le: true };
     const main = /^BTH(ENUM|LE)\\DEV_/i.test(n.id);
     if (n.connected) d.on = true;
+    if (/^BTHENUM\\/i.test(n.id)) d.le = false; // Bluetooth classique : Windows sait couper la liaison
     if (n.name && (!d.name || (main && !d.main))) { d.name = main ? n.name : n.name.replace(/\s+(Hands-?Free|Mains[ -]libres|Stereo|Avrcp).*$/i, ''); d.main = main; }
     // Un vieux niveau peut traîner sur un autre nœud : celui d'un nœud connecté passe devant.
     if (Number.isInteger(n.battery) && n.battery <= 100 && (d.percent === null || (n.connected && !d.fresh))) { d.percent = n.battery; d.fresh = !!n.connected; }
     d.kind ||= kindOf(n.cod);
     all.set(mac, d);
   }
-  return [...all.values()].filter((d) => d.percent !== null).map(({ mac, name, percent, on, kind }) => ({ mac, name, percent, on, kind }));
+  return [...all.values()].filter((d) => d.percent !== null).map(({ mac, name, percent, on, kind, le }) => ({ mac, name, percent, on, kind, le }));
 }
 
 let api = null;

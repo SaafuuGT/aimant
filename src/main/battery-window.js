@@ -52,7 +52,7 @@ class BatteryTray {
       this.win.setAlwaysOnTop(true, 'pop-up-menu');
       this.win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       this.win.webContents.on('will-navigate', (e) => e.preventDefault());
-      this.win.on('blur', () => this.hide());
+      this.win.on('blur', () => { if (!this.menu) this.hide(); });
       this.win.on('close', (e) => { if (!this.quitting) { e.preventDefault(); this.hide(); } });
       this.wanted = true;
       this.win.loadFile(path.join(__dirname, '..', 'renderer', 'battery.html'));
@@ -72,6 +72,19 @@ class BatteryTray {
     let icon = this.tray?.getBounds();
     if (!icon?.width) icon = { ...screen.getCursorScreenPoint(), width: 0, height: 0 };
     this.win.setBounds(place(icon, screen.getDisplayNearestPoint({ x: icon.x, y: icon.y }).workArea, this.height));
+  }
+
+  /** Clic droit sur un appareil. */
+  popup(id) {
+    const d = this.batteries.devices.get(id);
+    if (!d || !this.win) return;
+    const can = this.batteries.canCut(d);
+    this.menu = true;
+    Menu.buildFromTemplate([
+      { label: this.text(can === 'yes' ? 'cut' : `cut_${can}`), enabled: can === 'yes', click: () => this.batteries.disconnect(id) },
+      { type: 'separator' },
+      { label: this.text('hideDevice'), click: () => this.batteries.set({ hidden: [...this.batteries.options.hidden, id] }) },
+    ]).popup({ window: this.win, callback: () => { this.menu = false; if (!this.win?.isFocused()) this.hide(); } });
   }
 
   send(channel, data) { if (this.win && !this.win.isDestroyed()) this.win.webContents.send(channel, data); }

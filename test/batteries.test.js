@@ -26,7 +26,8 @@ test('Bluetooth : niveau sur un nœud, connexion et nom sur l’autre', () => {
     { id: HFP, battery: 78, connected: false, name: 'Buds2 de S. Hands-Free AG', cod: 0 },
     { id: DEV, battery: null, connected: true, name: 'Buds2 de S.', cod: 0x240404 },
     { id: 'BTHENUM\\DEV_111111111111\\7&1&0&X', battery: null, connected: true, name: 'Sans batterie', cod: 0 },
-  ]), [{ mac: 'a0b1c2d3e4f5', name: 'Buds2 de S.', percent: 78, on: true, kind: 'headset' }]);
+  ]), [{ mac: 'a0b1c2d3e4f5', name: 'Buds2 de S.', percent: 78, on: true, kind: 'headset', le: false }]);
+  assert.equal(group([{ id: 'BTHLE\\DEV_D0B1C2D3E4F5\\8&1', battery: 60, connected: true, name: 'MX' }])[0].le, true);
   assert.equal(group([{ id: HFP, battery: 40, name: 'Stealth 500P Hands-Free AG' }])[0].name, 'Stealth 500P');
   assert.deepEqual([0x240414, 0x002508, 0x002580, 0x002540, 0x5a020c, 0].map(kindOf), ['speaker', 'pad', 'mouse', 'keyboard', 'phone', null]);
   assert.equal(KEYS.battery.toString('hex'), '19a34e10' + 'e26e' + '0147' + 'bd478ddbf425bbe5' + '02000000');
@@ -146,4 +147,28 @@ test('Fenêtre : toujours entière à l’écran, quelle que soit la barre des t
   assert.equal(place({ x: 1900, y: 1036, width: 24, height: 40 }, area, 5000).height, 1016);
   const left = place({ x: -200, y: 700, width: 24, height: 24 }, { x: -1280, y: 0, width: 1280, height: 720 }, 300);
   assert.ok(left.x >= -1272 && left.x + left.width <= -8);
+});
+
+test('Déconnecter : seulement ce que Windows sait couper', async () => {
+  const cut = [];
+  const mx = { mac: 'd4', name: 'MX', percent: 60, on: true, kind: 'mouse', le: true };
+  const t = make({ bt: [buds, mifa, mx], own: [mouse], steps: [5, 5], cut: (d) => { cut.push(d.id); t.src.bt = [{ ...buds, on: false }, mifa, mx]; return true; } });
+  t.b.refresh();
+  const can = (id) => t.b.canCut(t.b.devices.get(id));
+  assert.deepEqual(['bt:a1', 'bt:a2', 'bt:d4', mouse.id, 'rien'].map(can), ['yes', 'off', 'le', 'rf', 'off']);
+  for (const id of ['bt:a2', 'bt:d4', mouse.id, 'rien']) assert.equal(await t.b.disconnect(id), false);
+  assert.deepEqual(cut, []);
+  const seen = [];
+  t.b.on('state', (v) => seen.push(v.devices.find((d) => d.id === 'bt:a1').leaving));
+  assert.equal(await t.b.disconnect('bt:a1'), true);
+  assert.deepEqual([cut, seen[0], seen.at(-1), t.b.devices.get('bt:a1').on], [['bt:a1'], 'busy', null, false]);
+});
+
+test('Déconnecter : un refus ou un retour immédiat est annoncé', async () => {
+  for (const cut of [() => false, () => true, () => { throw new Error('non'); }]) {
+    const { b } = make({ bt: [buds], steps: [5, 5], cut });
+    b.refresh();
+    assert.equal(await b.disconnect('bt:a1'), false);
+    assert.equal(b.view().devices[0].leaving, 'failed');
+  }
 });

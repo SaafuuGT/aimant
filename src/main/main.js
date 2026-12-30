@@ -117,8 +117,8 @@ function hintTray() {
 }
 
 const TEXT = {
-  fr: { charge: 'Batterie faible : pense à le recharger.', noBattery: 'Aucune batterie à afficher', hideIcon: 'Masquer cette icône', xbox: 'Manette Xbox', mouse: 'Souris', open: 'Ouvrir Aimant', quit: 'Quitter', profile: 'Profil', hint: "Aimant reste ici pour changer de profil quand tu lances un jeu. Clic droit pour quitter." },
-  en: { charge: 'Low battery: time to charge it.', noBattery: 'No battery to show', hideIcon: 'Hide this icon', xbox: 'Xbox controller', mouse: 'Mouse', open: 'Open Aimant', quit: 'Quit', profile: 'Profile', hint: 'Aimant stays here to switch profiles when you start a game. Right-click to quit.' },
+  fr: { charge: 'Batterie faible : pense à le recharger.', noBattery: 'Aucune batterie à afficher', cut: 'Déconnecter', cut_off: 'Déjà éteint', cut_usb: 'Branché par câble : à débrancher', cut_rf: 'Relié par son récepteur USB : à éteindre sur l’appareil', cut_le: 'Windows ne permet pas de déconnecter cet appareil', hideDevice: 'Masquer de la liste', hideIcon: 'Masquer cette icône', xbox: 'Manette Xbox', mouse: 'Souris', open: 'Ouvrir Aimant', quit: 'Quitter', profile: 'Profil', hint: "Aimant reste ici pour changer de profil quand tu lances un jeu. Clic droit pour quitter." },
+  en: { charge: 'Low battery: time to charge it.', noBattery: 'No battery to show', cut: 'Disconnect', cut_off: 'Already off', cut_usb: 'Connected by cable: unplug it', cut_rf: 'Uses its USB receiver: turn it off on the device', cut_le: 'Windows cannot disconnect this device', hideDevice: 'Hide from the list', hideIcon: 'Hide this icon', xbox: 'Xbox controller', mouse: 'Mouse', open: 'Open Aimant', quit: 'Quit', profile: 'Profile', hint: 'Aimant stays here to switch profiles when you start a game. Right-click to quit.' },
 };
 const T = (k) => TEXT[settings.lang === 'fr' ? 'fr' : 'en'][k];
 
@@ -161,7 +161,7 @@ function startPads(hid, ok) {
 function ownBatteries() {
   const out = [];
   const m = mouse?.view();
-  if (m?.battery) out.push({ id: `usb:${m.id}`, mac: mouse.mac, name: m.name, kind: 'mouse', link: mouse.mac ? 'bt' : m.wireless === false ? 'usb' : 'rf', percent: m.battery.percent, charging: m.battery.charging, at: mouse.readAt });
+  if (m?.battery) out.push({ id: `usb:${m.id}`, mac: mouse.mac, le: mouse.le, name: m.name, kind: 'mouse', link: mouse.mac ? 'bt' : m.wireless === false ? 'usb' : 'rf', percent: m.battery.percent, charging: m.battery.charging, at: mouse.readAt });
   const p = pads?.view();
   for (const x of p?.pads || []) out.push({ id: `usb:${x.id}`, mac: x.mac, name: x.name, kind: 'pad', link: x.bt ? 'bt' : 'usb', percent: x.battery ? x.battery.percent : null, charging: x.battery?.charging, locked: x.bt && x.full === false });
   for (const x of p?.xbox || []) if (!x.wired && x.level) out.push({ id: `xbox:${x.index}`, name: `${T('xbox')} ${x.index + 1}`, kind: 'pad', link: 'rf', percent: null, level: x.level });
@@ -169,8 +169,17 @@ function ownBatteries() {
 }
 
 function startBatteries() {
-  const demo = () => [['a0a0a0a0a001', 'Casque de démo', 78, true, 'headset'], ['a0a0a0a0a002', 'Écouteurs', 35, true, 'headset'], ['a0a0a0a0a003', 'Enceinte', 90, false, 'speaker']].map(([mac, name, percent, on, kind]) => ({ mac, name, percent, on, kind }));
-  batteries = new Batteries({ bluetooth: DEMO ? demo : bluetooth, own: ownBatteries, file: DEMO ? null : path.join(app.getPath('userData'), 'batteries.json'), prefs: () => settings, savePrefs: saveSettings });
+  const off = new Set();
+  const demo = () => [['a0a0a0a0a001', 'Casque de démo', 78, true, 'headset'], ['a0a0a0a0a002', 'Écouteurs', 35, true, 'headset'], ['a0a0a0a0a003', 'Enceinte', 90, false, 'speaker']].map(([mac, name, percent, on, kind]) => ({ mac, name, percent, on: on && !off.has(mac), kind }));
+  /** Une manette s'éteint par sa propre page ; tout autre appareil, par Windows. */
+  const cut = async (d) => {
+    const mac = d.id.slice(3);
+    const pad = pads.view().pads.find((p) => p.bt && p.mac === mac);
+    if (pad) { await pads.off(pad.key); return true; }
+    if (DEMO) { off.add(mac); return true; }
+    return require('./winpads').disconnect(mac);
+  };
+  batteries = new Batteries({ bluetooth: DEMO ? demo : bluetooth, own: ownBatteries, cut, file: DEMO ? null : path.join(app.getPath('userData'), 'batteries.json'), prefs: () => settings, savePrefs: saveSettings });
   batteryTray = new BatteryTray({ batteries, text: T, onOpen: openWindow, onQuit: () => { quitting = true; app.quit(); }, onHide: () => { batteries.set({ tray: false }); } });
   batteries.on('state', (v) => { send('batteries', v); batteryTray.send('batteries', v); buildTray(); });
   batteries.on('low', (d) => { if (Notification.isSupported()) new Notification({ title: `${d.name} : ${d.percent ?? 0} %`, body: T('charge'), icon: asset('icon.png') }).show(); });
@@ -271,6 +280,7 @@ const ACTIONS = {
   batteryRefresh: () => { batteries.refresh(); mouse.soon(); },
   batteryHello: () => ({ lang: settings.lang, view: batteries.view() }),
   batterySize: (n) => batteryTray.size(n),
+  batteryMenu: (id) => batteryTray.popup(String(id)),
   batteryClose: () => batteryTray.hide(),
   batterySettings: () => { batteryTray.hide(); goSettings = !win; openWindow(); if (!goSettings) send('goto', 'settings'); },
   padOff: (key) => pads.off(String(key)),
@@ -327,7 +337,7 @@ const ACTIONS = {
 };
 const hello = () => ({ settings, status: service.status, state: service.state && { ...service.view(), loading: service.stale }, mouse: mouse.view(), pads: pads.view(), mouseStatus: mouse.status, demo: !!DEMO, version: app.getVersion(), update: updater.status, batteries: batteries.view() });
 /** Ce que la petite fenêtre des batteries a le droit de demander. */
-const POPUP = ['pad', 'batteries', 'batteryRefresh', 'batteryHello', 'batterySize', 'batteryClose', 'batterySettings'];
+const POPUP = ['pad', 'batteries', 'batteryRefresh', 'batteryHello', 'batterySize', 'batteryMenu', 'batteryClose', 'batterySettings'];
 
 ipcMain.handle('do', async (e, name, arg) => {
   const small = batteryTray?.owns(e.sender) && POPUP.includes(name);

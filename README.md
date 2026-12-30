@@ -50,7 +50,7 @@ Les manettes n'ont encore été essayées que sur des modèles simulés. Avant l
 
 ## Batteries
 
-Une icône près de l'horloge montre l'appareil le plus bas. Un clic ouvre la liste : casques, écouteurs, enceintes, souris, manettes. Tu peux la trier (plus basse d'abord, par nom, ou à la main en glissant), masquer des appareils et choisir à quel niveau être prévenu.
+Une icône près de l'horloge montre l'appareil le plus bas. Un clic ouvre la liste : casques, écouteurs, enceintes, souris, manettes. Tu peux la trier (plus basse d'abord, par nom, ou à la main en glissant), masquer des appareils, en déconnecter un d'un clic droit (Bluetooth classique : il reste appairé) et choisir à quel niveau être prévenu.
 
 Pour le Bluetooth, Aimant lit le niveau que Windows connaît déjà, sans contacter l'appareil. Si Windows n'affiche pas de pourcentage dans ses Paramètres, Aimant ne peut pas le montrer non plus.
 

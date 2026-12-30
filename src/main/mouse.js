@@ -301,6 +301,8 @@ class MouseService extends EventEmitter {
   /** Adresse Bluetooth, si la souris est branchée comme ça. */
   get mac() { return macOf(this.device?.parts?.[0]?.path || ''); }
 
+  get le() { return /00001812-/.test(this.device?.parts?.[0]?.path || ''); }
+
   /** Relire dès que la souris est posée (bouton « Actualiser »). */
   soon() { if (this.client) { this.hurry = true; this.#schedule(1500); } }
 

@@ -15,11 +15,12 @@ const rank = (d) => d.percent ?? RANK[d.level] ?? 101;
 
 class Batteries extends EventEmitter {
   /** `bluetooth()` : appareils vus par Windows. `own()` : ceux qu'Aimant lit lui-même. */
-  constructor({ bluetooth = () => [], own = () => [], file = null, prefs = () => ({}), savePrefs = () => {}, now = Date.now } = {}) {
+  constructor({ bluetooth = () => [], own = () => [], cut = () => false, steps = [600, 1000, 1500, 2500, 3000], file = null, prefs = () => ({}), savePrefs = () => {}, now = Date.now } = {}) {
     super();
-    Object.assign(this, { bluetooth, own, file, prefs, savePrefs, now });
+    Object.assign(this, { bluetooth, own, cut, steps, file, prefs, savePrefs, now });
     this.devices = new Map();
     this.warned = new Set();
+    this.leaving = new Map(); // déconnexion en cours ou ratée : id → 'busy' | 'failed'
     try { for (const d of JSON.parse(fs.readFileSync(file, 'utf8'))) if (d.id && d.name) this.devices.set(d.id, { ...d, on: false, charging: false }); } catch { /* première fois */ }
   }
 
@@ -33,7 +34,7 @@ class Batteries extends EventEmitter {
     let bt = [];
     try { bt = this.bluetooth(); this.error = null; } catch (e) { this.error = e.message; }
     const found = new Map();
-    for (const d of bt) found.set(`bt:${d.mac}`, { id: `bt:${d.mac}`, name: d.name || 'Bluetooth', kind: d.kind, link: 'bt', percent: d.percent, level: null, charging: false, on: d.on, at: d.on ? t : undefined });
+    for (const d of bt) found.set(`bt:${d.mac}`, { id: `bt:${d.mac}`, name: d.name || 'Bluetooth', kind: d.kind, link: 'bt', le: !!d.le, percent: d.percent, level: null, charging: false, on: d.on, at: d.on ? t : undefined });
     const xboxSeen = bt.some((d) => d.on && /xbox/i.test(d.name || ''));
     for (const d of this.own()) {
       if (d.level !== undefined && xboxSeen) continue; // Windows donne déjà son pourcentage en Bluetooth
@@ -41,7 +42,7 @@ class Batteries extends EventEmitter {
       const seen = found.get(id);
       // Ce qu'Aimant lit lui-même est plus frais, sauf s'il n'a pas encore de niveau.
       if (d.percent === null && d.level === undefined && seen) { Object.assign(seen, { kind: d.kind, on: true, at: t }); continue; }
-      found.set(id, { id, name: d.name, kind: d.kind, link: d.link, percent: d.percent, level: d.level ?? null, charging: !!d.charging, on: true, at: d.percent === null && !d.level ? undefined : d.at ?? t, locked: !!d.locked });
+      found.set(id, { id, name: d.name, kind: d.kind, link: d.link, le: seen ? seen.le : !!d.le, percent: d.percent, level: d.level ?? null, charging: !!d.charging, on: true, at: d.percent === null && !d.level ? undefined : d.at ?? t, locked: !!d.locked });
     }
     const before = JSON.stringify([...this.devices.values()]);
     for (const [id, d] of this.devices) if (!found.has(id)) Object.assign(d, { on: false, charging: false, locked: false });
@@ -73,13 +74,34 @@ class Batteries extends EventEmitter {
     }
   }
 
+  /** Peut-on couper cet appareil ? 'yes', ou la raison : 'off', 'usb' (câble), 'rf' (récepteur), 'le' (Bluetooth basse consommation). */
+  canCut(d) { return !d?.on ? 'off' : d.link !== 'bt' ? d.link : d.le ? 'le' : 'yes'; }
+
+  /** Coupe la liaison Bluetooth, puis attend que Windows le confirme. L'appareil reste appairé. */
+  async disconnect(id) {
+    const d = this.devices.get(id);
+    if (this.canCut(d) !== 'yes' || this.leaving.get(id) === 'busy') return false;
+    const say = (state) => { if (state) this.leaving.set(id, state); else this.leaving.delete(id); this.emit('state', this.view()); };
+    say('busy');
+    let asked = false;
+    try { asked = await this.cut(d); } catch { /* refusé */ }
+    for (const ms of asked ? this.steps : []) {
+      await new Promise((r) => setTimeout(r, ms));
+      this.refresh();
+      if (!this.devices.get(id)?.on || this.devices.get(id).link !== 'bt') { say(null); return true; }
+    }
+    say('failed');
+    setTimeout(() => { if (this.leaving.get(id) === 'failed') say(null); }, 10000).unref?.();
+    return false;
+  }
+
   /** Tous les appareils, dans l'ordre choisi. Les éteints passent toujours après, sauf dans « mon ordre ». */
   view() {
     const o = this.options;
     const place = (d) => { const i = o.order.indexOf(d.id); return i < 0 ? 1e6 : i; };
     const name = (a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base', numeric: true });
     const by = { low: (a, b) => b.on - a.on || rank(a) - rank(b) || name(a, b), name: (a, b) => b.on - a.on || name(a, b), mine: (a, b) => place(a) - place(b) || name(a, b) }[o.sort];
-    const all = [...this.devices.values()].map((d) => ({ ...d })).sort(by);
+    const all = [...this.devices.values()].map((d) => ({ ...d, leaving: this.leaving.get(d.id) || null })).sort(by);
     return { devices: all.filter((d) => !o.hidden.includes(d.id) && (d.on || o.off)), hidden: all.filter((d) => o.hidden.includes(d.id)), lowest: this.lowest()?.id || null, options: o, error: this.error || null };
   }
 

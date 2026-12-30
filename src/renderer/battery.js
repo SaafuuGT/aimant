@@ -41,6 +41,8 @@ function ago(at) {
   return L(`il y a ${d} j`, `${d} d ago`);
 }
 function stateOf(d) {
+  if (d.leaving === 'busy') return L('Déconnexion…', 'Disconnecting…');
+  if (d.leaving === 'failed') return L('Toujours connecté : Windows a refusé, ou il est revenu tout seul', 'Still connected: Windows refused, or it came back by itself');
   if (!d.on) return d.at ? L(`Éteint, vu ${ago(d.at)}`, `Off, seen ${ago(d.at)}`) : L('Éteint', 'Off');
   if (d.charging) return L('En charge', 'Charging');
   if (d.at && Date.now() - d.at > 120000) return L(`Lu ${ago(d.at)}`, `Read ${ago(d.at)}`);
@@ -67,9 +69,10 @@ function shift(id, by) {
 function row(d) {
   const low = d.on && !d.charging && (d.percent !== null ? d.percent <= (V.options.alert || 15) : d.level === 'empty' || d.level === 'low');
   const el = h('div', {
-    class: `dev ${low ? 'low' : ''} ${d.on ? '' : 'off'}`, draggable: 'true', tabindex: '0', 'data-id': d.id, title: L('Glisse pour ranger à ta façon', 'Drag to arrange your way'), role: 'listitem',
+    class: `dev ${low ? 'low' : ''} ${d.on ? '' : 'off'}`, draggable: 'true', tabindex: '0', 'data-id': d.id, title: L('Clic droit pour déconnecter, glisse pour ranger', 'Right-click to disconnect, drag to arrange'), role: 'listitem',
     'aria-label': `${d.name}, ${d.percent !== null ? `${d.percent} %` : d.level ? LEVELS[d.level][lang === 'en' ? 1 : 0] : '?'}`,
     onkeydown: (e) => { if (e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); shift(d.id, e.key === 'ArrowUp' ? -1 : 1); } },
+    oncontextmenu: (e) => { e.preventDefault(); window.aimant.do('batteryMenu', d.id); },
     ondragstart: (e) => { drag = d.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', d.id); el.classList.add('dragging'); },
     ondragend: () => { drag = null; render(); },
     ondragover: (e) => { if (!drag) return; e.preventDefault(); unmark(); if (drag !== d.id) el.classList.add(lower(e, el) ? 'after' : 'over'); },

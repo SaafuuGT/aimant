@@ -3,7 +3,7 @@
 let bt = null;
 let xi = null;
 
-/** « a0b1c2d3e4f5 » : coupe la liaison, la manette s'éteint d'elle-même. Vrai si Windows l'a fait. */
+/** « a0b1c2d3e4f5 » : coupe la liaison Bluetooth classique (une manette s'éteint alors d'elle-même). L'appareil reste appairé. Vrai si Windows l'a fait. */
 function disconnect(mac) {
   const hex = String(mac || '').replace(/[^0-9a-f]/gi, '');
   if (process.platform !== 'win32' || hex.length !== 12) return false;
