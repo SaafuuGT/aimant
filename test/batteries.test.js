@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { bluetooth, group, macOf, kindOf, KEYS } = require('../src/main/btbattery');
+const { connect, disconnect, joinable, filtersFor, request } = require('../src/main/btlink');
 const { Batteries } = require('../src/main/batteries');
 const { draw, toBitmap, sizeFor, place } = require('../src/main/battery-icon');
 
@@ -149,19 +150,21 @@ test('Fenêtre : toujours entière à l’écran, quelle que soit la barre des t
   assert.ok(left.x >= -1272 && left.x + left.width <= -8);
 });
 
-test('Déconnecter : seulement ce que Windows sait couper', async () => {
+test('Clic droit : ce qui est possible, et pourquoi le reste ne l’est pas', async () => {
   const cut = [];
   const mx = { mac: 'd4', name: 'MX', percent: 60, on: true, kind: 'mouse', le: true };
-  const t = make({ bt: [buds, mifa, mx], own: [mouse], steps: [5, 5], cut: (d) => { cut.push(d.id); t.src.bt = [{ ...buds, on: false }, mifa, mx]; return true; } });
+  const pad = { mac: 'e5', name: 'DualSense Wireless Controller', percent: 40, on: false, kind: 'pad' };
+  const t = make({ bt: [buds, mifa, mx, pad], own: [mouse], steps: [5, 5], joinable: (d) => ['bt:a1', 'bt:a2'].includes(d.id), cut: (d) => { cut.push(d.id); t.src.bt = [{ ...buds, on: false }, mifa, mx, pad]; return true; } });
   t.b.refresh();
-  const can = (id) => t.b.canCut(t.b.devices.get(id));
-  assert.deepEqual(['bt:a1', 'bt:a2', 'bt:d4', mouse.id, 'rien'].map(can), ['yes', 'off', 'le', 'rf', 'off']);
-  for (const id of ['bt:a2', 'bt:d4', mouse.id, 'rien']) assert.equal(await t.b.disconnect(id), false);
+  const can = (id) => t.b.can(t.b.devices.get(id));
+  assert.deepEqual(['bt:a1', 'bt:a2', 'bt:d4', 'bt:e5', mouse.id, 'rien'].map(can), ['cut', 'join', 'le', 'pad', 'rf', 'wake']);
+  for (const id of ['bt:a2', 'bt:d4', 'bt:e5', mouse.id, 'rien']) assert.equal(await t.b.disconnect(id), false);
+  for (const id of ['bt:a1', 'bt:d4', 'bt:e5', mouse.id, 'rien']) assert.equal(await t.b.connect(id), false);
   assert.deepEqual(cut, []);
   const seen = [];
-  t.b.on('state', (v) => seen.push(v.devices.find((d) => d.id === 'bt:a1').leaving));
+  t.b.on('state', (v) => seen.push(v.devices.find((d) => d.id === 'bt:a1').moving));
   assert.equal(await t.b.disconnect('bt:a1'), true);
-  assert.deepEqual([cut, seen[0], seen.at(-1), t.b.devices.get('bt:a1').on], [['bt:a1'], 'busy', null, false]);
+  assert.deepEqual([cut, seen[0], seen.at(-1), t.b.devices.get('bt:a1').on, can('bt:a1')], [['bt:a1'], 'busy', null, false, 'join']);
 });
 
 test('Déconnecter : un refus ou un retour immédiat est annoncé', async () => {
@@ -169,6 +172,36 @@ test('Déconnecter : un refus ou un retour immédiat est annoncé', async () => 
     const { b } = make({ bt: [buds], steps: [5, 5], cut });
     b.refresh();
     assert.equal(await b.disconnect('bt:a1'), false);
-    assert.equal(b.view().devices[0].leaving, 'failed');
+    assert.equal(b.view().devices[0].moving, 'failed');
   }
+});
+
+test('Connecter : attend que l’appareil réponde, sinon le dit', async () => {
+  const t = make({ bt: [mifa], steps: [5, 5], joinable: () => true, join: () => { setTimeout(() => { t.src.bt = [{ ...mifa, on: true }]; }, 7); return true; } });
+  t.b.refresh();
+  const run = t.b.connect('bt:a2');
+  assert.equal(t.b.view().devices[0].moving, 'joining');
+  assert.equal(await t.b.connect('bt:a2'), false, 'un seul appel à la fois');
+  assert.equal(await run, true);
+  const { b } = make({ bt: [mifa], steps: [5], joinable: () => true, join: () => true });
+  b.refresh();
+  assert.equal(await b.connect('bt:a2'), false);
+  assert.equal(b.view().devices[0].moving, 'missing');
+});
+
+test('Connecter : le bon pilote audio, et jamais la carte son', () => {
+  const G = '#{6994ad04-93ef-11d0-a3cc-00a0c9223196}';
+  const a2dp = `\\\\?\\bthenum#{0000110b-0000-1000-8000-00805f9b34fb}_vid&00010075_pid&a013#7&1&0&a0b1c2d3e4f5_c00000000${G}\\src`;
+  const hfp = ['wave', 'topo'].map((x) => `\\\\?\\bthhfenum#bthhfpaudio#8&2&0&97${G}\\${x}`);
+  const paths = [a2dp, ...hfp, `\\\\?\\hdaudio#func_01&ven_10ec#5&1&0&0001${G}\\eheadphonetopo`, a2dp.replace('a0b1c2d3e4f5', '111111111111')];
+  const parents = (id) => (/^bthhfenum/i.test(id) ? ['BTHENUM\\{0000111E-0000-1000-8000-00805F9B34FB}_VID&00010075_PID&A013\\7&1&0&A0B1C2D3E4F5_C00000000'] : []);
+  assert.deepEqual(filtersFor('a0b1c2d3e4f5', paths, parents), [[a2dp], hfp]);
+  assert.deepEqual(filtersFor('222222222222', paths, parents), []);
+  assert.equal(request(0).toString('hex'), '406ca07ff6b87e4c8556e8c33a12e54d0000000001000000');
+});
+
+test('Connecter : les fonctions de Windows répondent', { skip: process.platform !== 'win32' }, async () => {
+  assert.equal(joinable('a0b1c2d3e4f5'), false);
+  assert.equal(await connect('a0b1c2d3e4f5'), false);
+  assert.equal(await disconnect('a0b1c2d3e4f5'), false);
 });

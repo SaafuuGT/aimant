@@ -78,10 +78,11 @@ class BatteryTray {
   popup(id) {
     const d = this.batteries.devices.get(id);
     if (!d || !this.win) return;
-    const can = this.batteries.canCut(d);
+    const can = this.batteries.can(d);
+    const live = can === 'cut' || can === 'join';
     this.menu = true;
     Menu.buildFromTemplate([
-      { label: this.text(can === 'yes' ? 'cut' : `cut_${can}`), enabled: can === 'yes', click: () => this.batteries.disconnect(id) },
+      { label: this.text(live ? can : `no_${can}`), enabled: live, click: () => (can === 'cut' ? this.batteries.disconnect(id) : this.batteries.connect(id)) },
       { type: 'separator' },
       { label: this.text('hideDevice'), click: () => this.batteries.set({ hidden: [...this.batteries.options.hidden, id] }) },
     ]).popup({ window: this.win, callback: () => { this.menu = false; if (!this.win?.isFocused()) this.hide(); } });

@@ -41,8 +41,10 @@ function ago(at) {
   return L(`il y a ${d} j`, `${d} d ago`);
 }
 function stateOf(d) {
-  if (d.leaving === 'busy') return L('Déconnexion…', 'Disconnecting…');
-  if (d.leaving === 'failed') return L('Toujours connecté : Windows a refusé, ou il est revenu tout seul', 'Still connected: Windows refused, or it came back by itself');
+  if (d.moving === 'busy') return L('Déconnexion…', 'Disconnecting…');
+  if (d.moving === 'joining') return L('Connexion…', 'Connecting…');
+  if (d.moving === 'missing') return L('Pas trouvé : allume-le, puis réessaie', 'Not found: turn it on, then try again');
+  if (d.moving === 'failed') return L('Toujours connecté : Windows a refusé, ou il est revenu tout seul', 'Still connected: Windows refused, or it came back by itself');
   if (!d.on) return d.at ? L(`Éteint, vu ${ago(d.at)}`, `Off, seen ${ago(d.at)}`) : L('Éteint', 'Off');
   if (d.charging) return L('En charge', 'Charging');
   if (d.at && Date.now() - d.at > 120000) return L(`Lu ${ago(d.at)}`, `Read ${ago(d.at)}`);
@@ -69,7 +71,7 @@ function shift(id, by) {
 function row(d) {
   const low = d.on && !d.charging && (d.percent !== null ? d.percent <= (V.options.alert || 15) : d.level === 'empty' || d.level === 'low');
   const el = h('div', {
-    class: `dev ${low ? 'low' : ''} ${d.on ? '' : 'off'}`, draggable: 'true', tabindex: '0', 'data-id': d.id, title: L('Clic droit pour déconnecter, glisse pour ranger', 'Right-click to disconnect, drag to arrange'), role: 'listitem',
+    class: `dev ${low ? 'low' : ''} ${d.on ? '' : 'off'}`, draggable: 'true', tabindex: '0', 'data-id': d.id, role: 'listitem',
     'aria-label': `${d.name}, ${d.percent !== null ? `${d.percent} %` : d.level ? LEVELS[d.level][lang === 'en' ? 1 : 0] : '?'}`,
     onkeydown: (e) => { if (e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); shift(d.id, e.key === 'ArrowUp' ? -1 : 1); } },
     oncontextmenu: (e) => { e.preventDefault(); window.aimant.do('batteryMenu', d.id); },
@@ -79,9 +81,8 @@ function row(d) {
     ondrop: (e) => { e.preventDefault(); const id = drag; drag = null; if (!id || id === d.id) return; if (!lower(e, el)) return move(id, d.id); const rest = V.devices.map((x) => x.id).filter((x) => x !== id); move(id, rest[rest.indexOf(d.id) + 1] ?? null); },
   },
   h('span', { class: 'kind' }, draw(ICONS[d.kind] || ICONS.bt, 34)),
-  h('span', { style: 'min-width:0' }, h('span', { class: 'name', title: d.name }, d.name), h('small', {}, stateOf(d))),
+  h('span', { style: 'min-width:0' }, h('span', { class: 'name' }, d.name), h('small', {}, stateOf(d))),
   d.percent !== null ? h('span', { class: 'val' }, String(d.percent), h('em', {}, '%')) : h('span', { class: 'val word' }, d.level ? L(...LEVELS[d.level]) : '?'),
-  h('button', { type: 'button', class: 'hide', onclick: () => set({ hidden: [...V.options.hidden, d.id] }) }, L('Masquer', 'Hide')),
   d.percent !== null && h('span', { class: 'bar' }, h('i', { style: `--p:${d.percent}%` })),
   d.locked && h('span', { class: 'note' }, h('small', {}, L('Elle ne donne sa batterie que si Steam tourne.', 'It only reports its battery while Steam is running.')), h('button', { type: 'button', title: L('Un vieux jeu lancé sans Steam peut alors ne plus voir la manette jusqu’à ce que tu la reconnectes.', 'An older game started without Steam may then stop seeing the controller until you reconnect it.'), onclick: () => window.aimant.do('pad', { full: true }) }, L('Lire quand même', 'Read anyway'))));
   return el;
@@ -100,10 +101,12 @@ function render() {
       h('button', { type: 'button', class: 'ico', title: L('Réglages', 'Settings'), 'aria-label': L('Réglages', 'Settings'), onclick: () => window.aimant.do('batterySettings') }, draw(TUNE, 18))),
     V.devices.length ? h('div', { class: 'list', role: 'list', ondragover: (e) => drag && e.preventDefault(), ondrop: (e) => { if (e.target.classList.contains('list') && drag) { const id = drag; drag = null; move(id, null); } } }, V.devices.map(row))
       : h('p', { class: 'empty' }, V.hidden.length ? L('Tous tes appareils sont masqués.', 'All your devices are hidden.') : L('Aucun appareil n’annonce sa batterie pour l’instant. Allume un casque, une souris ou une manette sans fil.', 'No device reports its battery right now. Turn on a wireless headset, mouse or controller.')),
+    ...(V.devices.length ? [h('p', { class: 'tip' }, L('Clic droit pour les options, glisse pour ranger.', 'Right-click for options, drag to arrange.'))] : []),
     ...(V.hidden.length ? [h('div', { class: 'foot' }, h('button', { type: 'button', 'aria-expanded': String(openHidden), onclick: () => { openHidden = !openHidden; render(); } }, `${V.hidden.length} ${V.hidden.length > 1 ? L('appareils masqués', 'hidden devices') : L('appareil masqué', 'hidden device')}`),
       openHidden && h('div', { class: 'masked' }, V.hidden.map((d) => h('div', {}, h('span', {}, d.name), h('button', { type: 'button', onclick: () => set({ hidden: o.hidden.filter((x) => x !== d.id) }) }, L('Afficher', 'Show'))))))] : []));
   const list = root.querySelector('.list');
   if (list) list.scrollTop = scroll;
+  for (const n of root.querySelectorAll('.name')) if (n.scrollWidth > n.clientWidth) n.title = n.textContent; // bulle seulement si le nom est coupé
   if (at) root.querySelector(`[data-id="${CSS.escape(at)}"]`)?.focus();
   // Hauteur voulue : tout le contenu, sans défilement si l'écran le permet.
   const tall = 2 + [...root.children].reduce((n, el) => n + (el.classList.contains('list') ? el.scrollHeight : el.offsetHeight), 0);

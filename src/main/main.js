@@ -10,6 +10,7 @@ const { deviceList, toggled } = require('./devices');
 const { Batteries } = require('./batteries');
 const { BatteryTray } = require('./battery-window');
 const { bluetooth } = require('./btbattery');
+const btlink = require('./btlink');
 const foreground = require('./foreground');
 const FACTORY = require('./factory');
 const { Updater } = require('./updater');
@@ -117,8 +118,8 @@ function hintTray() {
 }
 
 const TEXT = {
-  fr: { charge: 'Batterie faible : pense à le recharger.', noBattery: 'Aucune batterie à afficher', cut: 'Déconnecter', cut_off: 'Déjà éteint', cut_usb: 'Branché par câble : à débrancher', cut_rf: 'Relié par son récepteur USB : à éteindre sur l’appareil', cut_le: 'Windows ne permet pas de déconnecter cet appareil', hideDevice: 'Masquer de la liste', hideIcon: 'Masquer cette icône', xbox: 'Manette Xbox', mouse: 'Souris', open: 'Ouvrir Aimant', quit: 'Quitter', profile: 'Profil', hint: "Aimant reste ici pour changer de profil quand tu lances un jeu. Clic droit pour quitter." },
-  en: { charge: 'Low battery: time to charge it.', noBattery: 'No battery to show', cut: 'Disconnect', cut_off: 'Already off', cut_usb: 'Connected by cable: unplug it', cut_rf: 'Uses its USB receiver: turn it off on the device', cut_le: 'Windows cannot disconnect this device', hideDevice: 'Hide from the list', hideIcon: 'Hide this icon', xbox: 'Xbox controller', mouse: 'Mouse', open: 'Open Aimant', quit: 'Quit', profile: 'Profile', hint: 'Aimant stays here to switch profiles when you start a game. Right-click to quit.' },
+  fr: { charge: 'Batterie faible : pense à le recharger.', noBattery: 'Aucune batterie à afficher', cut: 'Déconnecter', join: 'Connecter', no_usb: 'Branché par câble : à débrancher', no_rf: 'Relié par son récepteur USB : à éteindre sur l’appareil', no_le: 'Windows ne permet pas de déconnecter cet appareil', no_pad: 'Pour la connecter, appuie sur le bouton central de la manette', no_wake: 'Se reconnecte tout seul quand tu l’allumes', hideDevice: 'Masquer de la liste', hideIcon: 'Masquer cette icône', xbox: 'Manette Xbox', mouse: 'Souris', open: 'Ouvrir Aimant', quit: 'Quitter', profile: 'Profil', hint: "Aimant reste ici pour changer de profil quand tu lances un jeu. Clic droit pour quitter." },
+  en: { charge: 'Low battery: time to charge it.', noBattery: 'No battery to show', cut: 'Disconnect', join: 'Connect', no_usb: 'Connected by cable: unplug it', no_rf: 'Uses its USB receiver: turn it off on the device', no_le: 'Windows cannot disconnect this device', no_pad: 'To connect it, press the controller’s center button', no_wake: 'Reconnects by itself when you turn it on', hideDevice: 'Hide from the list', hideIcon: 'Hide this icon', xbox: 'Xbox controller', mouse: 'Mouse', open: 'Open Aimant', quit: 'Quit', profile: 'Profile', hint: 'Aimant stays here to switch profiles when you start a game. Right-click to quit.' },
 };
 const T = (k) => TEXT[settings.lang === 'fr' ? 'fr' : 'en'][k];
 
@@ -170,16 +171,18 @@ function ownBatteries() {
 
 function startBatteries() {
   const off = new Set();
-  const demo = () => [['a0a0a0a0a001', 'Casque de démo', 78, true, 'headset'], ['a0a0a0a0a002', 'Écouteurs', 35, true, 'headset'], ['a0a0a0a0a003', 'Enceinte', 90, false, 'speaker']].map(([mac, name, percent, on, kind]) => ({ mac, name, percent, on: on && !off.has(mac), kind }));
+  const demo = () => [['a0a0a0a0a001', 'Casque de démo', 78, true, 'headset'], ['a0a0a0a0a002', 'Écouteurs', 35, true, 'headset'], ['a0a0a0a0a003', 'Enceinte', 90, false, 'speaker']].map(([mac, name, percent, on, kind]) => ({ mac, name, percent, on: on !== off.has(mac), kind }));
   /** Une manette s'éteint par sa propre page ; tout autre appareil, par Windows. */
   const cut = async (d) => {
     const mac = d.id.slice(3);
     const pad = pads.view().pads.find((p) => p.bt && p.mac === mac);
     if (pad) { await pads.off(pad.key); return true; }
     if (DEMO) { off.add(mac); return true; }
-    return require('./winpads').disconnect(mac);
+    return btlink.disconnect(mac);
   };
-  batteries = new Batteries({ bluetooth: DEMO ? demo : bluetooth, own: ownBatteries, cut, file: DEMO ? null : path.join(app.getPath('userData'), 'batteries.json'), prefs: () => settings, savePrefs: saveSettings });
+  const join = async (d) => { const mac = d.id.slice(3); if (!DEMO) return btlink.connect(mac); if (off.has(mac)) off.delete(mac); else off.add(mac); return true; };
+  const joinable = (d) => (DEMO ? true : btlink.joinable(d.id.slice(3)));
+  batteries = new Batteries({ bluetooth: DEMO ? demo : bluetooth, own: ownBatteries, cut, join, joinable, file: DEMO ? null : path.join(app.getPath('userData'), 'batteries.json'), prefs: () => settings, savePrefs: saveSettings });
   batteryTray = new BatteryTray({ batteries, text: T, onOpen: openWindow, onQuit: () => { quitting = true; app.quit(); }, onHide: () => { batteries.set({ tray: false }); } });
   batteries.on('state', (v) => { send('batteries', v); batteryTray.send('batteries', v); buildTray(); });
   batteries.on('low', (d) => { if (Notification.isSupported()) new Notification({ title: `${d.name} : ${d.percent ?? 0} %`, body: T('charge'), icon: asset('icon.png') }).show(); });

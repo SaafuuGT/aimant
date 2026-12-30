@@ -23,8 +23,8 @@ small { color: var(--sourdine); font-size: 12.5px; }
 .bar { grid-column: 2 / -1; height: 5px; margin-top: 7px; border-radius: 2px; background: var(--creux); overflow: hidden; } .bar i { display: block; height: 100%; width: var(--p); background: var(--sud); }
 .low .bar i { background: var(--nord); } .low .val { color: #ff8a80; }
 .off .kind, .off .name, .off .val { color: var(--sourdine); font-weight: 450; } .off .bar i { background: var(--relief); }
-.hide { display: none; position: absolute; right: 82px; top: 14px; padding: 3px 10px; font-size: 13px; background: var(--relief); } .dev:hover .hide, .dev:focus-within .hide { display: block; } .hide:hover { background: #46526a; }
 .note { grid-column: 2 / -1; display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 6px; } .note button, .masked button { background: var(--relief); padding: 3px 10px; font-size: 13px; flex: none; } .note button:hover, .masked button:hover { background: #46526a; }
 .empty { padding: 14px 16px 22px; color: var(--sourdine); }
 .foot { border-top: 1px solid var(--creux); } .foot > button { width: 100%; padding: 9px 16px; text-align: left; color: var(--sourdine); font-size: 13px; border-radius: 0; } .foot > button:hover { background: var(--panneau); color: var(--texte); }
 .masked { display: grid; gap: 4px; padding: 0 16px 12px; max-height: 170px; overflow: auto; } .masked div { display: flex; align-items: center; justify-content: space-between; gap: 10px; } .masked span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tip { padding: 0 16px 11px; color: var(--sourdine); font-size: 12px; }

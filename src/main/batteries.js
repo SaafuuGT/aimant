@@ -15,12 +15,12 @@ const rank = (d) => d.percent ?? RANK[d.level] ?? 101;
 
 class Batteries extends EventEmitter {
   /** `bluetooth()` : appareils vus par Windows. `own()` : ceux qu'Aimant lit lui-même. */
-  constructor({ bluetooth = () => [], own = () => [], cut = () => false, steps = [600, 1000, 1500, 2500, 3000], file = null, prefs = () => ({}), savePrefs = () => {}, now = Date.now } = {}) {
+  constructor({ bluetooth = () => [], own = () => [], cut = () => false, join = () => false, joinable = () => false, steps = [600, 1000, 1500, 2500, 3000], file = null, prefs = () => ({}), savePrefs = () => {}, now = Date.now } = {}) {
     super();
-    Object.assign(this, { bluetooth, own, cut, steps, file, prefs, savePrefs, now });
+    Object.assign(this, { bluetooth, own, cut, join, joinable, steps, file, prefs, savePrefs, now });
     this.devices = new Map();
     this.warned = new Set();
-    this.leaving = new Map(); // déconnexion en cours ou ratée : id → 'busy' | 'failed'
+    this.moving = new Map(); // id → 'busy' | 'joining' (en cours), 'failed' | 'missing' (raté)
     try { for (const d of JSON.parse(fs.readFileSync(file, 'utf8'))) if (d.id && d.name) this.devices.set(d.id, { ...d, on: false, charging: false }); } catch { /* première fois */ }
   }
 
@@ -74,24 +74,37 @@ class Batteries extends EventEmitter {
     }
   }
 
-  /** Peut-on couper cet appareil ? 'yes', ou la raison : 'off', 'usb' (câble), 'rf' (récepteur), 'le' (Bluetooth basse consommation). */
-  canCut(d) { return !d?.on ? 'off' : d.link !== 'bt' ? d.link : d.le ? 'le' : 'yes'; }
+  /**
+   * Ce que le clic droit propose : 'cut' (déconnecter), 'join' (connecter), ou la raison pour laquelle
+   * c'est impossible : 'usb' (câble), 'rf' (récepteur), 'le' (Bluetooth basse consommation) si l'appareil
+   * est allumé ; 'pad' ou 'wake' (c'est à lui de se reconnecter) s'il est éteint.
+   */
+  can(d) {
+    if (!d) return 'wake';
+    if (d.on) return d.link !== 'bt' ? d.link : d.le ? 'le' : 'cut';
+    if (d.kind === 'pad') return 'pad';
+    return d.id.startsWith('bt:') && !d.le && this.joinable(d) ? 'join' : 'wake';
+  }
 
-  /** Coupe la liaison Bluetooth, puis attend que Windows le confirme. L'appareil reste appairé. */
-  async disconnect(id) {
+  disconnect(id) { return this.#link(id, 'cut', this.cut, 'busy', 'failed', (d) => !d?.on || d.link !== 'bt', this.steps); }
+  /** L'appareil doit être allumé et à portée : on lui laisse une douzaine de secondes. */
+  connect(id) { return this.#link(id, 'join', this.join, 'joining', 'missing', (d) => !!d?.on, [...this.steps, ...this.steps.slice(-1)]); }
+
+  /** Demande à Windows, puis attend qu'il le confirme. L'appareil reste appairé dans tous les cas. */
+  async #link(id, want, action, during, failed, ok, steps) {
     const d = this.devices.get(id);
-    if (this.canCut(d) !== 'yes' || this.leaving.get(id) === 'busy') return false;
-    const say = (state) => { if (state) this.leaving.set(id, state); else this.leaving.delete(id); this.emit('state', this.view()); };
-    say('busy');
+    if (this.can(d) !== want || ['busy', 'joining'].includes(this.moving.get(id))) return false;
+    const say = (state) => { if (state) this.moving.set(id, state); else this.moving.delete(id); this.emit('state', this.view()); };
+    say(during);
     let asked = false;
-    try { asked = await this.cut(d); } catch { /* refusé */ }
-    for (const ms of asked ? this.steps : []) {
+    try { asked = await action(d); } catch { /* refusé */ }
+    for (const ms of asked ? steps : []) {
       await new Promise((r) => setTimeout(r, ms));
       this.refresh();
-      if (!this.devices.get(id)?.on || this.devices.get(id).link !== 'bt') { say(null); return true; }
+      if (ok(this.devices.get(id))) { say(null); return true; }
     }
-    say('failed');
-    setTimeout(() => { if (this.leaving.get(id) === 'failed') say(null); }, 10000).unref?.();
+    say(failed);
+    setTimeout(() => { if (this.moving.get(id) === failed) say(null); }, 10000).unref?.();
     return false;
   }
 
@@ -101,7 +114,7 @@ class Batteries extends EventEmitter {
     const place = (d) => { const i = o.order.indexOf(d.id); return i < 0 ? 1e6 : i; };
     const name = (a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base', numeric: true });
     const by = { low: (a, b) => b.on - a.on || rank(a) - rank(b) || name(a, b), name: (a, b) => b.on - a.on || name(a, b), mine: (a, b) => place(a) - place(b) || name(a, b) }[o.sort];
-    const all = [...this.devices.values()].map((d) => ({ ...d, leaving: this.leaving.get(d.id) || null })).sort(by);
+    const all = [...this.devices.values()].map((d) => ({ ...d, moving: this.moving.get(d.id) || null })).sort(by);
     return { devices: all.filter((d) => !o.hidden.includes(d.id) && (d.on || o.off)), hidden: all.filter((d) => o.hidden.includes(d.id)), lowest: this.lowest()?.id || null, options: o, error: this.error || null };
   }
 
